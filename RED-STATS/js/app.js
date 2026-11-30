@@ -1658,6 +1658,14 @@ const puedeEditarPredicador =
     const fechaInicio = convertirFecha(domingoInicio);
     const fechaFin = convertirFecha(viernesFin);
 
+    // El domingo se presenta el reporte de la semana anterior,
+    // pero los servicios del domingo actual deben poder consultarse
+    // y copiarse tan pronto como estén completos.
+    // Esto NO agrega los servicios nuevos al consolidado semanal anterior.
+    const mostrarServiciosDomingoActual =
+      desplazamientoSemanas === 0 && hoy.getDay() === 0;
+    const fechaDomingoActual = convertirFecha(hoy);
+
     const snapshotDatosServicios =
       await getDocs(
         collection(
@@ -1787,10 +1795,10 @@ const predicadoresDisponibles =
           (reporte) =>
             reporte.estado ===
               "completado" &&
-            reporte.fecha >=
-              fechaInicio &&
-            reporte.fecha <=
-              fechaFin
+            (
+              (reporte.fecha >= fechaInicio && reporte.fecha <= fechaFin) ||
+              (mostrarServiciosDomingoActual && reporte.fecha === fechaDomingoActual)
+            )
         );
 
       // ====================================================
@@ -2181,10 +2189,15 @@ const htmlNavegacionSemanal = `
 // CONSOLIDADO SEMANAL
 // ====================================================
 
+// El consolidado semanal incluye SOLAMENTE domingo a viernes
+// del periodo oficial. Los servicios del domingo de presentación
+// pueden verse y copiarse, pero NO se suman a este reporte.
 const serviciosCompletos =
   consolidados.filter(
     (servicio) =>
-      servicio.completo
+      servicio.completo &&
+      servicio.fecha >= fechaInicio &&
+      servicio.fecha <= fechaFin
   );
 
 const resumenSemanal =
