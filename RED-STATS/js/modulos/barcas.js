@@ -211,10 +211,10 @@ const opciones =
           ).trim();
 
         return `
-          <option value="${barca.id}">
-            ${barca.nombre}${
+          <option value="${escapeB(barca.id)}">
+            ${escapeB(barca.nombre)}${estadoCatalogo(barca)==="inactiva"?" (inactiva)":""}${
               anfitrion
-                ? ` — ${anfitrion}`
+                ? ` — ${escapeB(anfitrion)}`
                 : ""
             }
           </option>
@@ -394,6 +394,7 @@ const opciones =
   `;
 
 
+montarCatalogo(contenedor,barcas,contexto);
 activarImportacion(contenedor,barcas);
 configurarModos(contenedor);
 conectarEventosBarcas(
@@ -489,7 +490,7 @@ function conectarEventosBarcas(
       informacion.innerHTML = `
 
         <p class="font-black text-blue-950">
-          ${barca.nombre || ""}
+          ${escapeB(barca.nombre || "")}
         </p>
 
         <div
@@ -498,17 +499,17 @@ function conectarEventosBarcas(
 
           <p>
             🏠 <strong>Anfitrión:</strong>
-            ${barca.anfitrion || "No registrado"}
+            ${escapeB(barca.anfitrion || "No registrado")}
           </p>
 
           <p>
             📍 <strong>Zona:</strong>
-            ${barca.zona || "No registrada"}
+            ${escapeB(barca.zona || "No registrada")}
           </p>
 
           <p>
             🕐 <strong>Horario:</strong>
-            ${barca.horario || "No registrado"}
+            ${escapeB(barca.horario || "No registrado")}
           </p>
 
         </div>
@@ -601,7 +602,7 @@ async function guardarReporteBarca(c,barcas){
     if(!confirm(aviso+"¿Guardar "+d.total+" asistentes en "+b.nombre+" el "+fecha+"?"))return;
     await escribirBarcas([d],previo);
     estado.textContent=previo?"Reporte actualizado correctamente.":"Reporte guardado correctamente.";
-    await cargarPanelSemanalBarcas(c,barcas,new Date(fecha+"T12:00:00"));
+    c.abrirSemana?.();await cargarPanelSemanalBarcas(c,barcas,new Date(fecha+"T12:00:00"));
   }catch(e){estado.textContent=e.message;alert(e.message);}
   finally{btn.disabled=false;}
 }
@@ -795,8 +796,11 @@ async function cargarPanelSemanalBarcas(
       );
 
 
+    // Reportes reales se conservan incluso para reuniones opcionales.
+    const corteStats=fechaFin<hoySV()?fechaFin:hoySV();
+    const incluidas=barcas.filter(b=>idsReportados.has(b.id)||estadoCatalogo(b,corteStats)==="activa");
     const barcasReportadas =
-      barcas.filter(
+      incluidas.filter(
         (barca) =>
           idsReportados.has(
             barca.id
@@ -805,7 +809,7 @@ async function cargarPanelSemanalBarcas(
 
 
     const barcasPendientes =
-      barcas.filter(
+      incluidas.filter(
         (barca) =>
           !idsReportados.has(
             barca.id
@@ -892,7 +896,7 @@ async function cargarPanelSemanalBarcas(
 
 
     const totalBarcas =
-      barcas.length;
+      incluidas.length;
 
 
     const totalReportadas =
@@ -997,7 +1001,7 @@ async function cargarPanelSemanalBarcas(
                 <div
                   class="rounded-xl bg-green-50 px-4 py-3 text-sm font-semibold text-green-800"
                 >
-                  ✅ ${barca.nombre}
+                  ✅ ${escapeB(barca.nombre)}
                 </div>
               `
             )
@@ -1023,7 +1027,7 @@ async function cargarPanelSemanalBarcas(
                 <div
                   class="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800"
                 >
-                  ⏳ ${barca.nombre}
+                  ⏳ ${escapeB(barca.nombre)}
                 </div>
               `
             )
@@ -1069,7 +1073,7 @@ async function cargarPanelSemanalBarcas(
                       ${indice + 1}.
                     </span>
 
-                    ${reporte.barca || "Sin nombre"}
+                    ${escapeB(reporte.barca || "Sin nombre")}
                   </td>
 
 
@@ -1479,7 +1483,7 @@ async function cargarPanelSemanalBarcas(
             </p>
 
             <p class="mt-1 font-black text-blue-950">
-              ${nombreBarcaMayor}
+              ${escapeB(nombreBarcaMayor)}
             </p>
 
             <p class="text-sm font-semibold text-slate-500">
@@ -1737,8 +1741,8 @@ function leerMensajes(texto,barcas){
     const conFecha=nombre.match(/^(.+?)\s+(\d{1,2}\s+(?:de\s+)?[a-záéíóú]+(?:\s+(?:de\s+)?\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)$/i);
     const par=!conFecha && nombre.match(/^(.+?)[\s:=]+(\d+)$/);
     const base=(conFecha?.[1]||par?.[1]||nombre).trim();
-    const exactos=barcas.filter(b=>limpio(b.nombre)===limpio(base));
-    const ambiguo=par&&barcas.some(b=>limpio(b.nombre)===limpio(nombre));
+    const exactos=barcas.filter(b=>reconoce(b,base));
+    const ambiguo=par&&barcas.some(b=>reconoce(b,nombre));
     if(!/^(?:asistencia\s+(?:de\s+)?(?:la\s+)?)?barca\s+/i.test(s)&&!exactos.length&&!(par&&/^[\p{L}][\p{L} .\-]{1,55}$/u.test(base))){
       omitidas.push(s);continue;
     }
@@ -1750,6 +1754,7 @@ function leerMensajes(texto,barcas){
 }
 function documentoBarca(b,fecha,info,origen){
   if(!b||!fecha||fecha>hoySV())throw Error("Revisá la Barca y la fecha de reunión.");
+  if(estadoCatalogo(b,fecha)==="inactiva")throw Error("Esta Barca estaba inactiva en la fecha seleccionada.");
   return {tipo:"barca",barcaId:b.id,barca:b.nombre,anfitrion:b.anfitrion||"",zona:b.zona||"",horario:b.horario||"",fecha,estado:"completado",origen,...info};
 }
 async function escribirBarcas(datos,previo=null){
@@ -1818,7 +1823,7 @@ function activarImportacion(c,barcas){
     ${omitidas.length?`<details open><summary>Revisá ${omitidas.length} líneas sin importar</summary><pre style="white-space:pre-wrap">${escapeB(omitidas.join("\n"))}</pre></details>`:""}
     <label>Fecha para filas sin fecha explícita<input type="date" max="${hoySV()}" id="comunB"></label><button type="button" id="aplicarB">Completar fechas vacías</button>
     ${filas.map((r,i)=>`<article><label><input type="checkbox" checked> ${i+1}. ${escapeB(r.origen)}</label>
-      <select aria-label="Barca ${i+1}"><option value="">Seleccioná la Barca</option>${barcas.map(b=>`<option value="${escapeB(b.id)}" ${r.id===b.id?"selected":""}>${escapeB(b.nombre)}</option>`).join("")}</select>
+      <select aria-label="Barca ${i+1}"><option value="">Seleccioná la Barca</option>${barcas.map(b=>`<option value="${escapeB(b.id)}" ${r.id===b.id?"selected":""}>${escapeB(b.nombre)}${estadoCatalogo(b)==="inactiva"?" (inactiva)":""}</option>`).join("")}</select>
       <label>Fecha de reunión ${escapeB(r.fechaTexto)}<input type="date" max="${hoySV()}"></label>
       <div class="grillaB">${[...claves,"total"].map(k=>`<label>${categorias[k]||"Total informado"}<input type="number" data-k="${k}" min="0" placeholder="—" value="${r[k]??""}"></label>`).join("")}</div>
       <p class="text-sm text-blue-900"></p></article>`).join("")}
@@ -1864,9 +1869,162 @@ function activarImportacion(c,barcas){
         vista.oninput=null;
         vista.textContent=datos.length+" reuniones guardadas. Mostrando la semana de la primera reunión.";
         texto.value="";
-        await cargarPanelSemanalBarcas(c,barcas,new Date(datos[0].fecha+"T12:00:00"));
+        c.abrirSemana?.();await cargarPanelSemanalBarcas(c,barcas,new Date(datos[0].fecha+"T12:00:00"));
       }catch(e){alert(e.message);}
       finally{root.querySelectorAll("input,button,textarea,select").forEach(e=>e.disabled=false);}
     };
   }
+}
+
+
+// Catálogo RED STATS. Los permisos definitivos los aplican las reglas de Firestore.
+function equivalencias(b){
+  const lista=Array.isArray(b.aliasStats)?b.aliasStats:Array.isArray(b.alias)?b.alias:[];
+  const santa=limpio(b.nombre)==="antiguo cuscatlan" && !Array.isArray(b.aliasStats);
+  return [...new Set([...lista,...(santa?["Santa Elena","Sta. Elena"]:[])])].filter(x=>typeof x==="string"&&x.trim());
+}
+function reconoce(b,nombre){
+  return [b.nombre,...equivalencias(b)].some(x=>limpio(x)===limpio(nombre));
+}
+function estadoCatalogo(b,fecha=hoySV()){
+  const cambios=Object.entries(b.historialStats||{}).filter(([d])=>d<=fecha).sort(([a],[z])=>z.localeCompare(a));
+  return cambios[0]?.[1] || "activa";
+}
+function validarNombres(lista,id,nombre,alias){
+  const claves=[nombre,...alias].map(limpio);
+  if(claves.some(x=>!x)||new Set(claves).size!==claves.length)throw Error("Hay nombres o alias repetidos o vacíos.");
+  for(const x of claves){
+    const anterior=lista.find(b=>b.id===id);
+    if(anterior && x===limpio(nombre)&&anterior.nombre===nombre)continue;
+    const otro=lista.find(b=>b.id!==id&&reconoce(b,x));
+    if(otro)throw Error("El nombre o alias «"+x+"» coincide con "+otro.nombre+". Revisá los dos registros.");
+  }
+}
+async function verificarAdmin(){
+  const u=auth.currentUser;
+  if(!u?.email)return false;
+  try{
+    const snap=await getDoc(doc(db,"usuarios",u.email));
+    if(!snap.exists()||auth.currentUser?.uid!==u.uid)return false;
+    const p=snap.data();
+    return p.activo!==false && p.estado!=="inactivo" &&
+      (p.rol==="admin" || p.puedeEditarBarcas===true);
+  }catch(err){
+    console.warn("RED STATS · No se verificó el permiso de Barcas",err.code);
+    return false;
+  }
+}
+function montarCatalogo(c,lista,contexto){
+  const registro=c.firstElementChild, panel=c.querySelector("#panelSemanalBarcas");
+  const nav=document.createElement("nav"), catalogo=document.createElement("section");
+  nav.setAttribute("aria-label","Secciones de Barcas");
+  nav.className="flex flex-wrap gap-2 mb-4";
+  c.prepend(nav); c.append(panel,catalogo);
+  const vistas=[registro,panel,catalogo];
+  const abrir=i=>vistas.forEach((v,j)=>{
+    v.hidden=i!==j;
+    nav.children[j].className="rounded-xl px-4 py-3 font-bold "+(i===j?"bg-blue-900 text-white":"bg-slate-100 text-blue-950");
+    nav.children[j].setAttribute("aria-pressed",String(i===j));
+  });
+  ["Registro","Control semanal","Catálogo"].forEach((t,i)=>{
+    const btn=document.createElement("button");btn.type="button";btn.textContent=t;
+    btn.onclick=()=>abrir(i);nav.append(btn);
+  });
+  c.abrirSemana=()=>abrir(1);
+  abrir(contexto?.vistaCatalogo?2:0);
+  const e=escapeB;
+  const etiquetas={activa:"Activa",opcional:"Sin reporte obligatorio",inactiva:"Inactiva"};
+  const op=(k,v,sel)=>`<option value="${e(k)}" ${k===sel?"selected":""}>${e(v)}</option>`;
+  catalogo.innerHTML=`<style>
+  .rsCat input,.rsCat select,.rsCat textarea{padding:10px;border:1px solid #d2dfeb;border-radius:10px;width:100%;min-width:0;background:white;color:#142854}
+  .rsCat button{border-radius:10px;background:#183269;color:white;font-weight:700;padding:9px 15px}
+  .rsCat button:disabled{opacity:.5}
+  .rsCat .fila{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 0;border-bottom:1px solid #dde7ef}
+  .rsCat .reja{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:12px}
+  .rsCat small{color:#48617e;display:block}
+  .rsCat label{font-size:14px;font-weight:600}
+  </style>
+  <h3 class="text-xl font-black text-blue-950">Catálogo de Barcas</h3>
+  <div class="fila"><input aria-label="Buscar Barca" type="search" style="flex:2 1 200px" placeholder="Nombre, anfitrión, zona o alias">
+  <select aria-label="Estado" style="flex:1 1 155px"><option value="">Todos los estados</option>${Object.entries(etiquetas).map(([k,v])=>op(k,v)).join("")}</select>
+  <button type="button" hidden>Nueva Barca</button></div>
+  <small role="status">Verificando permisos de edición…</small>
+  <div data-editor></div><div data-resultados></div>`;
+  catalogo.className="rsCat";
+  const q=s=>catalogo.querySelector(s),buscar=q("input"),filtro=q("select"),nuevo=q("button"),editor=q("[data-editor]"),resultados=q("[data-resultados]"),mensaje=q("small");
+  let admin=false;
+  function pintar(){
+    const visibles=lista.filter(b=>(!filtro.value||estadoCatalogo(b)===filtro.value)&&normal([b.nombre,b.anfitrion,b.zona,...equivalencias(b)].join(" ")).includes(normal(buscar.value.trim())));
+    resultados.innerHTML=`<p class="mt-4 font-bold">${visibles.length} de ${lista.length} Barcas</p>`+visibles.map(b=>`<div class="fila">
+      <div style="flex:1 1 215px;overflow-wrap:anywhere"><strong>${e(b.nombre)}</strong>
+      <small>${e(b.anfitrion||"Sin anfitrión")} · ${e(b.horario||"Sin horario")}</small>
+      <small>${e(b.zona)} · Alias: ${e(equivalencias(b).join(", ")||"—")}</small></div>
+      <b style="color:${estadoCatalogo(b)==="activa"?"#047857":"#974600"}">${etiquetas[estadoCatalogo(b)]}</b>
+      ${admin?'<button type="button">Editar</button>':""}</div>`).join("");
+    resultados.querySelectorAll("button").forEach((btn,i)=>btn.onclick=()=>editar(visibles[i]));
+  }
+  function editar(b={}){
+    if(!admin)return;
+    const campos={nombre:"Nombre oficial",anfitrion:"Anfitrión o encargado",zona:"Zona",horario:"Horario público",ubicacion:"Enlace de ubicación (HTTPS)"};
+    editor.innerHTML=`<form class="rounded-2xl p-4 bg-slate-50">
+    <h4 class="font-black text-blue-950">${b.id?"Editar Barca":"Nueva Barca"}</h4>
+    <p class="my-3 text-sm">Este catálogo es de lectura pública. No incluyás teléfonos privados, credenciales ni datos internos en ningún campo. El estado solo afecta a RED STATS.</p>
+    <div class="reja">${Object.entries(campos).map(([k,v])=>`<label>${v}<input name="${k}" maxlength="160" value="${e(b[k])}" ${k==="nombre"?"required":""}></label>`).join("")}
+    <label>Información pública<textarea name="info">${e(b.info)}</textarea></label><label>Alias de WhatsApp, separados por comas<textarea name="aliasStats" maxlength="600">${e(equivalencias(b).join(", "))}</textarea></label>
+    <label>Tipo<select name="tipoStats">${["General","Jóvenes","Infantil"].map(t=>op(t,t,b.tipoStats)).join("")}</select></label>
+    <label>Estado en RED STATS<select name="situacion">${Object.entries(etiquetas).map(([k,v])=>op(k,v,estadoCatalogo(b))).join("")}</select></label>
+    <label>Fecha efectiva del cambio de estado<input type="date" name="desde" required value="${hoySV()}" max="${hoySV()}"></label></div>
+    <small>El estado se aplica al cierre de la semana o al día de hoy si sigue abierta. Las reuniones ya reportadas se conservan. Desactivar una Barca aquí no la oculta de la web pública.</small>
+    <div class="fila"><button>Guardar cambios</button><button type="button" style="background:#516579">Cancelar</button></div>
+    <p role="alert" class="text-red-700"></p></form>`;
+    const form=editor.querySelector("form");
+    form.querySelector('[type=button]').onclick=()=>editor.replaceChildren();
+    form.scrollIntoView({block:"center"});
+    form.onsubmit=async ev=>{
+      ev.preventDefault();
+      const out=form.querySelector("[role=alert]");
+      const f=Object.fromEntries(new FormData(form));
+      const cambio={info:f.info.trim(),tipoStats:f.tipoStats,aliasStats:f.aliasStats.split(/[,\n;]/).map(x=>x.trim()).filter(Boolean)};
+      for(const k of Object.keys(campos))cambio[k]=f[k].trim();
+      const ref=b.id?doc(db,"barcas",b.id):doc(collection(db,"barcas"));
+      if(!b.id||f.situacion!==estadoCatalogo(b)){
+        const hist={...b.historialStats};
+        if(!b.id&&f.desde>"0001-01-01")hist["0001-01-01"]="inactiva";
+        if(Object.keys(hist).some(d=>d>f.desde)){out.textContent="Hay un cambio de estado posterior. Revisá la fecha.";return;}
+        hist[f.desde]=f.situacion;cambio.historialStats=hist;
+      }
+      let terminado=false;
+      try{
+        if(cambio.ubicacion && cambio.ubicacion!==b.ubicacion && new URL(cambio.ubicacion).protocol!=="https:")throw Error("El enlace debe usar HTTPS.");
+        if(Object.values(cambio).some(v=>typeof v==="string"&&/[<>]/.test(v)))throw Error("Usá texto sin etiquetas HTML.");
+        validarNombres(lista,b.id,cambio.nombre,cambio.aliasStats);
+        if(!confirm("¿Guardar "+cambio.nombre+" en el catálogo compartido? Se recargará Barcas y se cerrará cualquier importación sin guardar."))return;
+        catalogo.inert=true;
+        if(!(await verificarAdmin()))throw Error("No se pudo verificar el permiso de edición.");
+        const actual=await getDocs(collection(db,"barcas"));
+        validarNombres(actual.docs.map(x=>({...x.data(),id:x.id})),b.id,cambio.nombre,cambio.aliasStats);
+        await runTransaction(db,async tx=>{
+          const snap=await tx.get(ref);
+          if(snap.exists()!==!!b.id)throw Error("El catálogo cambió. Volvé a abrir Barcas.");
+          if(b.id){
+            const anterior=snap.data();
+            for(const k of [...Object.keys(cambio),"historialStats","alias"])if(JSON.stringify(b[k])!==JSON.stringify(anterior[k]))throw Error("Otro usuario cambió el registro. Volvé a abrir Barcas.");
+            tx.update(ref,cambio);
+          }else tx.set(ref,{...cambio,fecha:serverTimestamp()});
+        });
+        terminado=true;
+        alert("Barca guardada.");
+        await cargarCatalogoBarcas(c.parentElement,{...contexto,vistaCatalogo:true});
+      }catch(err){out.textContent=(terminado?"Guardado. Recargá Barcas. ":"No se pudo guardar. ")+err.message;}
+      finally{catalogo.inert=false;}
+    };
+  }
+  buscar.oninput=filtro.onchange=pintar;
+  nuevo.onclick=()=>editar();
+  pintar();
+  verificarAdmin().then(ok=>{
+    admin=ok;nuevo.hidden=!ok;
+    mensaje.textContent=ok?"Administración · Los cambios se confirman antes de guardar.":"Solo lectura · Se requiere una cuenta activa con rol admin o permiso de edición de Barcas.";
+    pintar();
+  });
 }
