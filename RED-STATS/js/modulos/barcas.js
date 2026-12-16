@@ -1958,6 +1958,7 @@ function montarCatalogo(c,lista,contexto){
     resultados.innerHTML=`<p class="mt-4 font-bold">${visibles.length} de ${lista.length} Barcas</p>`+visibles.map(b=>`<div class="fila">
       <div style="flex:1 1 215px;overflow-wrap:anywhere"><strong>${e(b.nombre)}</strong>
       <small>${e(b.anfitrion||"Sin anfitrión")} · ${e(b.horario||"Sin horario")}</small>
+      <small>${estadoCatalogo(b)==="inactiva"||b.mostrarEnWeb===false?"Web · Oculta":"Web · Visible"}</small>
       <small>${e(b.zona)} · Alias: ${e(equivalencias(b).join(", ")||"—")}</small></div>
       <b style="color:${estadoCatalogo(b)==="activa"?"#047857":"#974600"}">${etiquetas[estadoCatalogo(b)]}</b>
       ${admin?'<button type="button">Editar</button>':""}</div>`).join("");
@@ -1968,13 +1969,14 @@ function montarCatalogo(c,lista,contexto){
     const campos={nombre:"Nombre oficial",anfitrion:"Anfitrión o encargado",zona:"Zona",horario:"Horario público",ubicacion:"Enlace de ubicación (HTTPS)"};
     editor.innerHTML=`<form class="rounded-2xl p-4 bg-slate-50">
     <h4 class="font-black text-blue-950">${b.id?"Editar Barca":"Nueva Barca"}</h4>
-    <p class="my-3 text-sm">Este catálogo es de lectura pública. No incluyás teléfonos privados, credenciales ni datos internos en ningún campo. El estado solo afecta a RED STATS.</p>
+    <p class="my-3 text-sm">Este catálogo es de lectura pública. No incluyás teléfonos privados, credenciales ni datos internos en ningún campo. Las Barcas inactivas se ocultan del directorio web.</p>
     <div class="reja">${Object.entries(campos).map(([k,v])=>`<label>${v}<input name="${k}" maxlength="160" value="${e(b[k])}" ${k==="nombre"?"required":""}></label>`).join("")}
     <label>Información pública<textarea name="info">${e(b.info)}</textarea></label><label>Alias de WhatsApp, separados por comas<textarea name="aliasStats" maxlength="600">${e(equivalencias(b).join(", "))}</textarea></label>
     <label>Tipo<select name="tipoStats">${["General","Jóvenes","Infantil"].map(t=>op(t,t,b.tipoStats)).join("")}</select></label>
+    <label>Mostrar en página web institucional<select name="mostrarEnWeb"><option value="si" ${b.mostrarEnWeb!==false?"selected":""}>Sí, mientras esté activa u opcional</option><option value="no" ${b.mostrarEnWeb===false?"selected":""}>No, ocultar del directorio</option></select></label>
     <label>Estado en RED STATS<select name="situacion">${Object.entries(etiquetas).map(([k,v])=>op(k,v,estadoCatalogo(b))).join("")}</select></label>
     <label>Fecha efectiva del cambio de estado<input type="date" name="desde" required value="${hoySV()}" max="${hoySV()}"></label></div>
-    <small>El estado se aplica al cierre de la semana o al día de hoy si sigue abierta. Las reuniones ya reportadas se conservan. Desactivar una Barca aquí no la oculta de la web pública.</small>
+    <small>El estado se aplica al cierre de la semana o al día de hoy si sigue abierta. Las reuniones ya reportadas se conservan. La visibilidad solo controla el directorio. Los documentos de Firestore siguen siendo de lectura pública.</small>
     <div class="fila"><button>Guardar cambios</button><button type="button" style="background:#516579">Cancelar</button></div>
     <p role="alert" class="text-red-700"></p></form>`;
     const form=editor.querySelector("form");
@@ -1984,7 +1986,7 @@ function montarCatalogo(c,lista,contexto){
       ev.preventDefault();
       const out=form.querySelector("[role=alert]");
       const f=Object.fromEntries(new FormData(form));
-      const cambio={info:f.info.trim(),tipoStats:f.tipoStats,aliasStats:f.aliasStats.split(/[,\n;]/).map(x=>x.trim()).filter(Boolean)};
+      const cambio={mostrarEnWeb:f.mostrarEnWeb==="si",info:f.info.trim(),tipoStats:f.tipoStats,aliasStats:f.aliasStats.split(/[,\n;]/).map(x=>x.trim()).filter(Boolean)};
       for(const k of Object.keys(campos))cambio[k]=f[k].trim();
       const ref=b.id?doc(db,"barcas",b.id):doc(collection(db,"barcas"));
       if(!b.id||f.situacion!==estadoCatalogo(b)){
@@ -2028,3 +2030,5 @@ function montarCatalogo(c,lista,contexto){
     pintar();
   });
 }
+
+
