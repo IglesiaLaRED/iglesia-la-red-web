@@ -1632,43 +1632,7 @@ Un lugar cercano, lleno de amor, amistad y esperanza.
 Selecciona una zona y descubre una Barca cercana.
 </p>
 
-<div class="flex flex-wrap justify-center gap-3 mb-10">
-
-  <button onclick="mostrarTodasLasBarcas()"
-class="bg-indigo-600 text-white px-5 py-2 rounded-full font-bold hover:scale-105 transition">
-🌎 Todas las Barcas
-</button>
-  
-<button onclick="mostrarZonaFirebase('Ilopango')"
-class="bg-cyan-500 text-white px-5 py-2 rounded-full font-bold hover:scale-105 transition">
-📍 Ilopango
-</button>
-
-<button onclick="mostrarZonaFirebase('Soyapango')"
-class="bg-cyan-500 text-white px-5 py-2 rounded-full font-bold hover:scale-105 transition">
-📍 Soyapango
-</button>
-
-<button onclick="mostrarZonaFirebase('Santa Lucía')"
-class="bg-cyan-500 text-white px-5 py-2 rounded-full font-bold hover:scale-105 transition">
-📍 Santa Lucía
-</button>
-
-<button onclick="mostrarZonaFirebase('Ciudad Delgado')"
-class="bg-cyan-500 text-white px-5 py-2 rounded-full font-bold hover:scale-105 transition">
-📍 Ciudad Delgado
-</button>
-
-<button onclick="mostrarZonaFirebase('Zacamil')"
-class="bg-cyan-500 text-white px-5 py-2 rounded-full font-bold hover:scale-105 transition">
-📍 Zacamil
-</button>
-
-  <button onclick="mostrarZonaFirebase('Antiguo Cuscatlán')"
-class="bg-cyan-500 text-white px-5 py-2 rounded-full font-bold hover:scale-105 transition">
-📍 Antiguo Cuscatlán
-</button>
-</div>
+<div id="zonas-barcas" class="flex flex-wrap justify-center gap-3 mb-10" role="group" aria-label="Filtrar Barcas por zona"></div>
 
 <div id="contenedor-barcas"
 class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-10 justify-items-center">
@@ -2316,7 +2280,7 @@ import {
   limit,
   doc,
   getDoc,
-  orderBy
+  orderBy, onSnapshot as escucharBarcas
 } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -3122,60 +3086,62 @@ const TITULOS_POR_DEFECTO = {
 cargarSerieActiva();  
 cargarPredicaciones();
 cargarEventos();
-window.mostrarZonaFirebase = async function(zona){
-
-  const contenedor = document.getElementById("contenedor-barcas");
-
-  contenedor.innerHTML = `
-    <p class="text-center text-gray-600 col-span-full">
-      Cargando Barcas...
-    </p>
-  `;
-
-  const consulta = query(
-    collection(db, "barcas"),
-    where("zona", "==", zona)
-  );
-
-  const resultado = await getDocs(consulta);
-
-  if (resultado.empty) {
-    contenedor.innerHTML = `
-      <p class="text-center text-gray-600 col-span-full">
-        No hay Barcas registradas en esta zona todavía.
-      </p>
-    `;
-    return;
-  }
-
-  pintarBarcas(resultado);
+// Directorio público de Barcas
+const filtrosB=document.getElementById("zonas-barcas");
+const tarjetasB=document.getElementById("contenedor-barcas");
+const fechaB=()=>new Date(Date.now()-21600000).toISOString().slice(0,10);
+const zonaB=z=>String(z||"").trim().replace(/\s+/g," ");
+const claveB=z=>zonaB(z).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+function visibleB(b,hoy){
+  const ultimo=Object.keys(b.historialStats||{}).filter(d=>d<=hoy).sort().pop();
+  return b.mostrarEnWeb!==false && (!ultimo || ["activa","opcional"].includes(b.historialStats[ultimo]));
 }
-
-
-window.mostrarTodasLasBarcas = async function(){
-
-  const contenedor = document.getElementById("contenedor-barcas");
-
-  contenedor.innerHTML = `
-    <p class="text-center text-gray-600 col-span-full">
-      Cargando Barcas...
-    </p>
-  `;
-
-  const resultado = await getDocs(collection(db, "barcas"));
-
-  if (resultado.empty) {
-    contenedor.innerHTML = `
-      <p class="text-center text-gray-600 col-span-full">
-        No hay Barcas registradas todavía.
-      </p>
-    `;
-    return;
-  }
-
-  pintarBarcas(resultado);
+function escaparB(v){
+  return String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 }
-
+function mapaB(v){
+  try{const u=new URL(v);return u.protocol==="https:"?u.href:"";}catch{return "";}
+}
+let fuenteB=[], seleccionB="", diaB="", listoB=false;
+function dibujarB(){
+  diaB=fechaB();
+  const visibles=fuenteB.filter(b=>visibleB(b,diaB));
+  const zonas=new Map();
+  for(const b of visibles)if(claveB(b.zona))zonas.set(claveB(b.zona),zonaB(b.zona));
+  if(!zonas.has(seleccionB))seleccionB="";
+  filtrosB.replaceChildren();
+  const orden=["ilopango","soyapango","santa lucia","ciudad delgado","zacamil","antiguo cuscatlan"];
+  const pos=k=>orden.includes(k)?orden.indexOf(k):100;
+  const lista=[...zonas].sort(([a],[b])=>pos(a)-pos(b)||a.localeCompare(b,"es"));
+  for(const [key,label] of [["","Todas las Barcas"],...lista]){
+    const btn=document.createElement("button");
+    btn.type="button";
+    btn.textContent=(key?"📍 ":"🌎 ")+label;
+    btn.className=(key===seleccionB?"bg-indigo-600":"bg-cyan-500")+" text-white px-5 py-2 rounded-full font-bold hover:scale-105 transition";
+    btn.setAttribute("aria-pressed",String(key===seleccionB));
+    btn.onclick=()=>{seleccionB=key;dibujarB();filtrosB.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});};
+    filtrosB.append(btn);
+  }
+  const filtradas=visibles.filter(b=>!seleccionB||claveB(b.zona)===seleccionB);
+  if(filtradas.length)pintarBarcas(filtradas);
+  else tarjetasB.innerHTML='<p class="col-span-full text-gray-600">Por ahora no hay Barcas publicadas.</p>';
+}
+window.mostrarTodasLasBarcas=()=>{seleccionB="";if(listoB)dibujarB();};
+window.mostrarZonaFirebase=z=>{seleccionB=claveB(z);if(listoB)dibujarB();};
+tarjetasB.textContent="Cargando Barcas…";
+escucharBarcas(collection(db,"barcas"),snap=>{
+  fuenteB=snap.docs.map(d=>d.data());
+  listoB=true;
+  if(document.getElementById("modalInfo")?.classList.contains("flex"))window.cerrarInfo?.();
+  dibujarB();
+},()=>{
+  listoB=false;
+  filtrosB.replaceChildren();
+  tarjetasB.textContent="No se pudo cargar el directorio. Recargá la página para volver a intentar.";
+});
+function revisarDiaB(){if(listoB&&fechaB()!==diaB)dibujarB();}
+document.addEventListener("visibilitychange",revisarDiaB);
+setInterval(revisarDiaB,60000);
 
 function pintarBarcas(resultado) {
   const contenedor = document.getElementById("contenedor-barcas");
@@ -3209,12 +3175,7 @@ function obtenerMinutosHorario(horario) {
   return horas * 60 + minutos;
 }
 
-const barcas = [];
-
-resultado.forEach((doc) => {
-  barcas.push(doc.data());
-});
-
+const barcas = [...resultado];
 barcas.sort((a, b) => {
   const diaA = (a.horario || "").split("•")[0].trim();
   const diaB = (b.horario || "").split("•")[0].trim();
@@ -3231,7 +3192,9 @@ barcas.sort((a, b) => {
 
 let html = "";
 
-barcas.forEach((barca) => {
+barcas.forEach((original) => {
+  const barca=Object.fromEntries(["nombre","zona","anfitrion","info","horario"].map(k=>[k,escaparB(original[k])]));
+  const enlace=escaparB(mapaB(original.ubicacion));
 
   html += `
       <div class="bg-white rounded-3xl p-6 shadow-xl hover:scale-105 transition duration-300 border border-cyan-100">
@@ -3258,7 +3221,7 @@ barcas.forEach((barca) => {
         <div class="botones-barca">
 
           <a
-            href="${barca.ubicacion || "#"}"
+            href="${enlace}" ${enlace?"":'hidden style="display:none"'}
             target="_blank"
             rel="noopener noreferrer"
             class="bg-red-500 text-white px-5 py-3 rounded-full font-bold">
