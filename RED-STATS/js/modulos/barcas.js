@@ -10,7 +10,7 @@ import {
   getDocs,
   doc,
   getDoc,
-  setDoc,
+  runTransaction,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 
@@ -118,8 +118,8 @@ async function cargarCatalogoBarcas(
       snapshot.docs
         .map(
           (documento) => ({
-            id: documento.id,
-            ...documento.data()
+            ...documento.data(),
+            id: documento.id
           })
         )
         .filter(
@@ -229,7 +229,7 @@ const opciones =
 
     <div class="space-y-6">
 
-      <!-- SELECTOR DE BARCA -->
+      ${interfazBarcas}
 
       <div>
 
@@ -282,7 +282,9 @@ const opciones =
       </div>
 
 
-      <!-- ASISTENCIA -->
+      <label class="block font-bold">Modalidad de asistencia
+<select id="tipoB"><option value="detallada">Detallada · sumar categorías</option><option value="total">Solo total</option><option value="parcial">Parcial · dejar vacíos los datos desconocidos</option></select></label>
+<input id="cifraB" hidden type="number" min="0" placeholder="Total informado" aria-label="Total informado">
 
       <div>
 
@@ -392,6 +394,8 @@ const opciones =
   `;
 
 
+activarImportacion(contenedor,barcas);
+configurarModos(contenedor);
 conectarEventosBarcas(
   contenedor,
   barcas,
@@ -561,275 +565,46 @@ function conectarEventosBarcas(
 // GUARDAR REPORTE DE BARCA
 // ======================================================
 
-async function guardarReporteBarca(
-  contenedor,
-  barcas
-) {
 
-  const estado =
-    contenedor.querySelector(
-      "#estadoBarca"
-    );
-
-  const btnGuardar =
-    contenedor.querySelector(
-      "#btnGuardarBarca"
-    );
-
-  try {
-
-    const user =
-      auth.currentUser;
-
-    if (!user) {
-      throw new Error(
-        "No hay una sesión activa."
-      );
-    }
-
-    const datos =
-      obtenerDatosFormularioBarca(
-        contenedor,
-        barcas
-      );
-
-
-    // --------------------------------------------------
-    // VALIDACIONES
-    // --------------------------------------------------
-
-    if (!datos.barcaId) {
-      throw new Error(
-        "Selecciona una Barca."
-      );
-    }
-
-    if (!datos.fecha) {
-      throw new Error(
-        "Selecciona la fecha de reunión."
-      );
-    }
-
-
-    // --------------------------------------------------
-    // ESTADO VISUAL
-    // --------------------------------------------------
-
-    if (btnGuardar) {
-      btnGuardar.disabled = true;
-      btnGuardar.textContent =
-        "⏳ Guardando...";
-    }
-
-    if (estado) {
-      estado.textContent =
-        "Guardando reporte...";
-    }
-
-
-    // --------------------------------------------------
-    // ID ÚNICO DEL REPORTE
-    // Barca + fecha
-    // --------------------------------------------------
-
-    const reporteId =
-      `${datos.fecha}_${datos.barcaId}`;
-
-
-    const reporteRef =
-      doc(
-        db,
-        "reportesBarcas",
-        reporteId
-      );
-
-
-    // --------------------------------------------------
-    // COMPROBAR SI YA EXISTE
-    // --------------------------------------------------
-
-    const snapshotExistente =
-      await getDoc(
-        reporteRef
-      );
-
-    const existe =
-      snapshotExistente.exists();
-
-
-    // --------------------------------------------------
-    // REPORTE
-    // --------------------------------------------------
-
-    const reporte = {
-
-      tipo:
-        "barca",
-
-      barcaId:
-        datos.barcaId,
-
-      barca:
-        datos.barca,
-
-      anfitrion:
-        datos.anfitrion,
-
-      zona:
-        datos.zona,
-
-      horario:
-        datos.horario,
-
-      fecha:
-        datos.fecha,
-
-      ninos:
-        datos.ninos,
-
-      jovenes:
-        datos.jovenes,
-
-      mujeres:
-        datos.mujeres,
-
-      hombres:
-        datos.hombres,
-
-      servidores:
-        datos.servidores,
-      
-      primeraVez:
-        datos.primeraVez,
-
-      total:
-        datos.total
-
-    };
-
-
-    if (existe) {
-
-      await setDoc(
-        reporteRef,
-        {
-          ...reporte,
-
-          actualizadoPor: {
-            uid:
-              user.uid,
-
-            email:
-              user.email
-                ?.toLowerCase()
-                .trim() || ""
-          },
-
-          actualizadoEn:
-            serverTimestamp()
-        },
-        {
-          merge: true
-        }
-      );
-
-    } else {
-
-      await setDoc(
-        reporteRef,
-        {
-          ...reporte,
-
-          estado:
-            "completado",
-
-          enviadoPor: {
-            uid:
-              user.uid,
-
-            email:
-              user.email
-                ?.toLowerCase()
-                .trim() || ""
-          },
-
-          enviadoEn:
-            serverTimestamp()
-        }
-      );
-
-    }
-
-
-    // --------------------------------------------------
-    // ÉXITO
-    // --------------------------------------------------
-
-    console.log(
-      "RED Stats | Reporte de Barca guardado:",
-      {
-        accion:
-          existe
-            ? "actualizado"
-            : "creado",
-
-        reporteId,
-
-        datos
-      }
-    );
-
-
-    if (estado) {
-      estado.textContent =
-        existe
-          ? "✅ Reporte actualizado correctamente."
-          : "✅ Reporte guardado correctamente.";
-    }
-
-    alert(
-      existe
-        ? "✅ Reporte de Barca actualizado correctamente."
-        : "✅ Reporte de Barca guardado correctamente."
-    );
-
-    await cargarPanelSemanalBarcas(
-  contenedor,
-  barcas
-);
-
-  } catch (error) {
-
-    console.error(
-      "RED Stats | Error al guardar reporte de Barca:",
-      error
-    );
-
-    if (estado) {
-      estado.textContent =
-        `❌ ${error.message}`;
-    }
-
-    alert(
-      `No fue posible guardar el reporte.\n\n${error.message}`
-    );
-
-  } finally {
-
-    if (btnGuardar) {
-      btnGuardar.disabled = false;
-      btnGuardar.textContent =
-        "💾 Guardar reporte";
-    }
-
-  }
-
+function configurarModos(c){
+  const modo=c.querySelector("#tipoB"),cantidad=c.querySelector("#cifraB");
+  modo.onchange=()=>{
+    cantidad.hidden=modo.value==="detallada";
+    cantidad.value="";
+    c.querySelectorAll(".campoBarca").forEach(el=>{
+      el.value=modo.value==="detallada"?"0":"";
+      el.disabled=modo.value==="total";
+    });
+    calcularTotalBarca(c);
+  };
+  cantidad.oninput=()=>calcularTotalBarca(c);
 }
-
-
-// ======================================================
-// PANEL SEMANAL DE BARCAS
-// ======================================================
+function calcularTotalBarca(c){
+  const n=c.querySelector("#cifraB");
+  const suma=[...c.querySelectorAll(".campoBarca")].reduce((a,x)=>a+Number(x.value||0),0);
+  c.querySelector("#totalBarca").textContent=n.hidden?suma:n.value||"—";
+}
+async function guardarReporteBarca(c,barcas){
+  const q=k=>c.querySelector("#"+k),btn=q("btnGuardarBarca"),estado=q("estadoBarca");
+  btn.disabled=true;
+  try{
+    const modo=q("tipoB").value,b=barcas.find(x=>x.id===q("selectorBarca").value),fecha=q("fechaBarca").value;
+    const v=Object.fromEntries(claves.slice(0,6).map(k=>[k,q(k+"Barca").value]));
+    const total=q("cifraB").value;
+    if(modo!=="detallada"&&!total)throw Error("Ingresá el total informado.");
+    if(modo==="detallada"&&Object.values(v).includes(""))throw Error("Completá las categorías o elegí la modalidad parcial.");
+    if(c.querySelector(".campoBarca:invalid, #cifraB:invalid"))throw Error("Revisá las cantidades.");
+    const d=documentoBarca(b,fecha,validarAsistencia(v,total),"manual");
+    const snap=await getDoc(doc(db,"reportesBarcas",fecha+"_"+b.id));
+    const previo=snap.exists()?snap.data():null;
+    const aviso=previo?"Reemplazarás el desglose anterior de "+previo.total+" asistentes. ":"";
+    if(!confirm(aviso+"¿Guardar "+d.total+" asistentes en "+b.nombre+" el "+fecha+"?"))return;
+    await escribirBarcas([d],previo);
+    estado.textContent=previo?"Reporte actualizado correctamente.":"Reporte guardado correctamente.";
+    await cargarPanelSemanalBarcas(c,barcas,new Date(fecha+"T12:00:00"));
+  }catch(e){estado.textContent=e.message;alert(e.message);}
+  finally{btn.disabled=false;}
+}
 
 async function cargarPanelSemanalBarcas(
   contenedor,
@@ -1308,14 +1083,14 @@ async function cargarPanelSemanalBarcas(
                   <td
                     class="px-4 py-4 text-center font-bold text-violet-700"
                   >
-                    ${Number(reporte.servidores || 0)}
+                    ${reporte.servidores ?? "—"}
                   </td>
 
 
                   <td
                     class="px-4 py-4 text-center font-bold text-cyan-700"
                   >
-                    ${Number(reporte.primeraVez || 0)}
+                    ${reporte.primeraVez ?? "—"}
                   </td>
 
                 </tr>
@@ -1342,8 +1117,11 @@ async function cargarPanelSemanalBarcas(
     // RENDER
     // --------------------------------------------------
 
+    const parciales=reportesSemana.filter(r=>claves.slice(0,6).some(k=>r[k]==null));
+    const adultos=reportesSemana.reduce((s,r)=>s+Number(r.adultos||0),0);
+    const faltantes=reportesSemana.reduce((s,r)=>s+Number(r.sinDesglose||0),0);
     panel.innerHTML = `
-
+      ${parciales.length?`<p class="p-4 bg-amber-50 text-amber-700">${parciales.length} reportes con datos parciales. Las categorías muestran solo cifras conocidas. El total incluye ${adultos} adultos sin clasificar y ${faltantes} asistencias sin desglose registrado. El guion indica dato desconocido.</p>`:""}
       <div>
 
         <p
@@ -1493,7 +1271,7 @@ async function cargarPanelSemanalBarcas(
           <p
           class="mt-2 text-3xl font-black text-violet-800"
           >
-          ${totalServidores}
+          ${reportesSemana.length && reportesSemana.every(r=>r.servidores==null)?"—":totalServidores}
           </p>
 
         </article>
@@ -1511,7 +1289,7 @@ async function cargarPanelSemanalBarcas(
           <p
             class="mt-2 text-3xl font-black text-cyan-800"
           >
-            ${totalPrimeraVez}
+            ${reportesSemana.length && reportesSemana.every(r=>r.primeraVez==null)?"—":totalPrimeraVez}
           </p>
 
         </article>
@@ -1602,7 +1380,7 @@ async function cargarPanelSemanalBarcas(
             </p>
 
             <p class="mt-1 text-2xl font-black text-blue-950">
-              ${totalNinos}
+              ${reportesSemana.length && reportesSemana.every(r=>r.ninos==null)?"—":totalNinos}
             </p>
           </article>
 
@@ -1615,7 +1393,7 @@ async function cargarPanelSemanalBarcas(
             </p>
 
             <p class="mt-1 text-2xl font-black text-blue-950">
-              ${totalJovenes}
+              ${reportesSemana.length && reportesSemana.every(r=>r.jovenes==null)?"—":totalJovenes}
             </p>
           </article>
 
@@ -1628,7 +1406,7 @@ async function cargarPanelSemanalBarcas(
             </p>
 
             <p class="mt-1 text-2xl font-black text-blue-950">
-              ${totalMujeres}
+              ${reportesSemana.length && reportesSemana.every(r=>r.mujeres==null)?"—":totalMujeres}
             </p>
           </article>
 
@@ -1641,7 +1419,7 @@ async function cargarPanelSemanalBarcas(
             </p>
 
             <p class="mt-1 text-2xl font-black text-blue-950">
-              ${totalHombres}
+              ${reportesSemana.length && reportesSemana.every(r=>r.hombres==null)?"—":totalHombres}
             </p>
           </article>
 
@@ -1662,7 +1440,7 @@ async function cargarPanelSemanalBarcas(
             </p>
 
             <p class="mt-1 text-2xl font-black text-violet-700">
-              ${totalServidores}
+              ${reportesSemana.length && reportesSemana.every(r=>r.servidores==null)?"—":totalServidores}
             </p>
           </article>
 
@@ -1675,7 +1453,7 @@ async function cargarPanelSemanalBarcas(
             </p>
 
             <p class="mt-1 text-2xl font-black text-cyan-700">
-              ${totalPrimeraVez}
+              ${reportesSemana.length && reportesSemana.every(r=>r.primeraVez==null)?"—":totalPrimeraVez}
             </p>
           </article>
 
@@ -1913,131 +1691,182 @@ async function cargarPanelSemanalBarcas(
 // CALCULAR TOTAL
 // ======================================================
 
-function calcularTotalBarca(
-  contenedor
-) {
 
-  const numero =
-    (id) => {
-
-      const valor =
-        Number(
-          contenedor
-            .querySelector(`#${id}`)
-            ?.value || 0
-        );
-
-      return Number.isFinite(valor)
-        ? Math.max(0, valor)
-        : 0;
-    };
-
-
-const total =
-  numero("ninosBarca") +
-  numero("jovenesBarca") +
-  numero("mujeresBarca") +
-  numero("hombresBarca") +
-  numero("servidoresBarca") +
-  numero("primeraVezBarca");
-
-
-  const elementoTotal =
-    contenedor.querySelector(
-      "#totalBarca"
-    );
-
-
-  if (elementoTotal) {
-    elementoTotal.textContent =
-      total;
+const categorias = {ninos:"Niños",jovenes:"Jóvenes",mujeres:"Mujeres",hombres:"Hombres",servidores:"Servidores",primeraVez:"Primera vez",adultos:"Adultos sin desglosar"};
+const claves = Object.keys(categorias);
+const normal = v=>String(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim();
+const limpio = v=>normal(v).replace(/^(?:asistencia\s+(?:de\s+)?(?:la\s+)?)?barca\s+/,"").replace(/^res\.?\s+sta\.?\s+/,"residencial santa ").replace(/\s+$/,"");
+const escapeB = v=>String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const hoySV=()=>new Date(Date.now()-21600000).toISOString().slice(0,10);
+function validarAsistencia(valores,total){
+  const info={};
+  for(const k of [...claves,"total"]){
+    const v=k==="total"?total:valores[k];
+    if(v!=null && v!=="" && (!/^\d+$/.test(String(v)) || !Number.isSafeInteger(Number(v)))) throw Error("Usá cantidades enteras de cero en adelante.");
+    info[k]=v==null||v===""?null:Number(v);
   }
-
-
-  return total;
+  const presentes=claves.filter(k=>info[k]!=null);
+  const suma=presentes.reduce((a,k)=>a+info[k],0);
+  if(info.total==null){
+    if(!presentes.length) throw Error("Falta la asistencia.");
+    info.total=suma;
+  }
+  info.sinDesglose=info.total-suma;
+  info.modalidad=!presentes.length?"total":claves.slice(0,6).every(k=>info[k]!=null)&&!info.adultos?"detallada":"parcial";
+  if(suma>info.total || (info.modalidad==="detallada" && suma!==info.total)) throw Error("El desglose no coincide con el total. Revisá las cifras.");
+  return info;
 }
-
-
-// ======================================================
-// OBTENER DATOS DEL FORMULARIO
-// ======================================================
-
-function obtenerDatosFormularioBarca(
-  contenedor,
-  barcas
-) {
-
-  const selector =
-    contenedor.querySelector(
-      "#selectorBarca"
-    );
-
-
-  const barca =
-    barcas.find(
-      (item) =>
-        item.id === selector?.value
-    );
-
-
-  const numero =
-    (id) =>
-      Math.max(
-        0,
-        Number(
-          contenedor
-            .querySelector(`#${id}`)
-            ?.value || 0
-        )
-      );
-
-
-  return {
-
-    barcaId:
-      barca?.id || "",
-
-    barca:
-      barca?.nombre || "",
-
-    anfitrion:
-      barca?.anfitrion || "",
-
-    zona:
-      barca?.zona || "",
-
-    horario:
-      barca?.horario || "",
-
-    fecha:
-      contenedor
-        .querySelector(
-          "#fechaBarca"
-        )
-        ?.value || "",
-
-    ninos:
-      numero("ninosBarca"),
-
-    jovenes:
-      numero("jovenesBarca"),
-
-    mujeres:
-      numero("mujeresBarca"),
-
-    hombres:
-      numero("hombresBarca"),
-
-    servidores:
-      numero("servidoresBarca"),
-
-    primeraVez:
-      numero("primeraVezBarca"),
-
-    total:
-      calcularTotalBarca(
-        contenedor
-      )
-
-  };
+function leerMensajes(texto,barcas){
+  const filas=[],omitidas=[];
+  const campos={ninos:"ninos",ninas:"ninos",jovenes:"jovenes",mujeres:"mujeres",hombres:"hombres",adultos:"adultos",servidores:"servidores","primera vez":"primeraVez","1ra vez":"primeraVez",total:"total"};
+  let actual;
+  for(const linea of texto.split(/\r?\n/)){
+    const s=linea.replace(/[\u200e\u200f*~_]/g,"").replace(/^\[[^\]]+\]\s*[^:]+:\s*/,"").replace(/^\d{1,2}:\d\d[^,]*,\s*[\d/]+\s*-\s*[^:]+:\s*/i,"").replace(/\s+\d{1,2}:\d\d\s*[ap]\.?\s*m\.?$/i,"").trim();
+    if(!s||normal(s)==="reenviado")continue;
+    let m=normal(s).match(/^(ninos|ninas|jovenes|mujeres|hombres|servidores|adultos|primera vez|1ra vez|total)\s*[:=]?\s*(\d+)$/);
+    if(m){
+      const k=campos[m[1]];
+      if(actual && actual[k]==null){
+        actual[k]=Number(m[2]); actual.origen+=" · "+s;
+        if(k==="total")actual=null;
+      }else{omitidas.push(s);actual=null;}
+      continue;
+    }
+    actual=null;
+    const nombre=s.replace(/^(?:asistencia\s+(?:de\s+)?(?:la\s+)?)?barca\s+/i,"").trim();
+    const conFecha=nombre.match(/^(.+?)\s+(\d{1,2}\s+(?:de\s+)?[a-záéíóú]+(?:\s+(?:de\s+)?\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)$/i);
+    const par=!conFecha && nombre.match(/^(.+?)[\s:=]+(\d+)$/);
+    const base=(conFecha?.[1]||par?.[1]||nombre).trim();
+    const exactos=barcas.filter(b=>limpio(b.nombre)===limpio(base));
+    const ambiguo=par&&barcas.some(b=>limpio(b.nombre)===limpio(nombre));
+    if(!/^(?:asistencia\s+(?:de\s+)?(?:la\s+)?)?barca\s+/i.test(s)&&!exactos.length&&!(par&&/^[\p{L}][\p{L} .\-]{1,55}$/u.test(base))){
+      omitidas.push(s);continue;
+    }
+    actual={origen:s,id:exactos.length===1&&!ambiguo?exactos[0].id:"",fechaTexto:conFecha?.[2]||""};
+    filas.push(actual);
+    if(par&&!ambiguo){actual.total=Number(par[2]);actual=null;}
+  }
+  return {filas,omitidas};
+}
+function documentoBarca(b,fecha,info,origen){
+  if(!b||!fecha||fecha>hoySV())throw Error("Revisá la Barca y la fecha de reunión.");
+  return {tipo:"barca",barcaId:b.id,barca:b.nombre,anfitrion:b.anfitrion||"",zona:b.zona||"",horario:b.horario||"",fecha,estado:"completado",origen,...info};
+}
+async function escribirBarcas(datos,previo=null){
+  const user=auth.currentUser;
+  if(!user)throw Error("Iniciá sesión.");
+  if(!datos.length||datos.length>30)throw Error("Seleccioná entre 1 y 30 reuniones.");
+  const actor={uid:user.uid,email:(user.email||"").toLowerCase().trim()};
+  const ids=datos.map(d=>d.fecha+"_"+d.barcaId);
+  if(new Set(ids).size!==ids.length)throw Error("Hay dos filas para la misma Barca y fecha.");
+  const refs=ids.map(id=>doc(db,"reportesBarcas",id));
+  await runTransaction(db,async tx=>{
+    for(const [i,ref] of refs.entries()){
+      const snap=await tx.get(ref);
+      if(snap.exists() && !previo)throw Error("Ya existe "+datos[i].barca+" del "+datos[i].fecha+". Desmarcá esa fila. No se guardó el lote.");
+      if(previo && (!snap.exists()||JSON.stringify(snap.data())!==JSON.stringify(previo)))throw Error("El registro cambió. Volvé a revisarlo.");
+    }
+    datos.forEach((d,i)=>tx.set(refs[i],previo?{...d,actualizadoPor:actor,actualizadoEn:serverTimestamp()}:{...d,enviadoPor:actor,enviadoEn:serverTimestamp()},{merge:true}));
+  });
+}
+const ejemploBarcas=`Barca Las Brisas 02 diciembre
+Mujeres 2
+Hombres 3
+Total 5
+Barca Santa Elena
+Hombres 2
+Mujeres 4
+Jóvenes 4
+Total 10
+Santa Lucía norte 9
+Bosques de La Paz 6
+Belén 25
+Res Sta Lucía 4
+San Rafael 12
+Asistencia barca bosques de La Paz jóvenes
+Niñas:2
+Jóvenes 5
+Adultos 4
+Total 11
+Zacamil 8
+Sierra morena 6
+Ciudad Credisa 14`;
+const interfazBarcas=`<details id="importarWA" class="rounded-2xl border border-cyan-200 p-4 bg-cyan-50">
+<style>
+#importarWA input:not([type=checkbox]),#importarWA select,#importarWA textarea,#tipoB,#cifraB{background:white;border:1px solid #bacbdc;border-radius:10px;padding:9px;width:100%;min-width:0}
+#importarWA button{color:white;background:#173569;padding:10px 14px;border-radius:10px;margin:6px 4px 6px 0;font-weight:700}
+#importarWA button:disabled{opacity:.5}
+#importarWA label{font-size:13px;font-weight:600}
+#importarWA article{background:white;border:1px solid #dbeafe;border-radius:14px;padding:14px;margin:10px 0;overflow-wrap:anywhere}
+#importarWA .grillaB{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px}
+</style>
+<summary class="font-black text-blue-950 cursor-pointer">Importar desde WhatsApp</summary>
+<p class="my-3 text-sm">Pegá un nombre y su total por línea o el nombre seguido de las categorías en líneas separadas. Revisá cada fila. El texto se procesa aquí y no se guarda en Firestore.</p>
+<textarea rows="6" aria-label="Mensajes de asistencia" placeholder="Belén 25"></textarea>
+<button type="button" id="analizarB">Analizar texto</button><button type="button" id="pruebaB">Probar ejemplo sin guardar</button>
+<div id="vistaB"></div></details>`;
+function activarImportacion(c,barcas){
+  const root=c.querySelector("#importarWA"), q=k=>root.querySelector(k),vista=q("#vistaB"),texto=q("textarea");
+  texto.oninput=()=>{vista.oninput=null;vista.replaceChildren();};
+  q("#analizarB").onclick=()=>analizar(false);
+  q("#pruebaB").onclick=()=>analizar(true);
+  function analizar(demo){
+    const {filas,omitidas}=leerMensajes(demo?ejemploBarcas:texto.value,barcas);
+    if(filas.length>100){alert("Dividí el texto en bloques de hasta 100 filas.");return;}
+    vista.innerHTML=`<p class="font-bold">${demo?"PRUEBA · Guardado desactivado · ":""}${filas.length} filas detectadas · <span id="balanceB"></span></p>
+    <p class="text-sm">Los campos en blanco son desconocidos. Si dejás el total vacío se sumarán las categorías. Adultos se registra por separado.</p>
+    ${omitidas.length?`<details open><summary>Revisá ${omitidas.length} líneas sin importar</summary><pre style="white-space:pre-wrap">${escapeB(omitidas.join("\n"))}</pre></details>`:""}
+    <label>Fecha para filas sin fecha explícita<input type="date" max="${hoySV()}" id="comunB"></label><button type="button" id="aplicarB">Completar fechas vacías</button>
+    ${filas.map((r,i)=>`<article><label><input type="checkbox" checked> ${i+1}. ${escapeB(r.origen)}</label>
+      <select aria-label="Barca ${i+1}"><option value="">Seleccioná la Barca</option>${barcas.map(b=>`<option value="${escapeB(b.id)}" ${r.id===b.id?"selected":""}>${escapeB(b.nombre)}</option>`).join("")}</select>
+      <label>Fecha de reunión ${escapeB(r.fechaTexto)}<input type="date" max="${hoySV()}"></label>
+      <div class="grillaB">${[...claves,"total"].map(k=>`<label>${categorias[k]||"Total informado"}<input type="number" data-k="${k}" min="0" placeholder="—" value="${r[k]??""}"></label>`).join("")}</div>
+      <p class="text-sm text-blue-900"></p></article>`).join("")}
+    <p id="sumaB" class="font-black text-blue-950" aria-live="polite"></p>
+    ${demo?"":'<button type="button" id="guardarB">Guardar seleccionadas</button>'}`;
+    const articulos=[...vista.querySelectorAll("article")],boton=q("#guardarB");
+    function revisar(){
+      const lote=[],ids=new Set();let errores=0,total=0,n=0;
+      for(const a of articulos){
+        const mensaje=a.querySelector("p");
+        if(!a.querySelector("input").checked){mensaje.textContent="Excluida";continue;}
+        n++;
+        try{
+          const v={};
+          a.querySelectorAll("[data-k]").forEach(el=>v[el.dataset.k]=el.value);
+          if(a.querySelector("input:invalid"))throw Error("Revisá los números y la fecha.");
+          const info=validarAsistencia(v,v.total);
+          total+=info.total;
+          const id=a.querySelector("select").value,fecha=a.querySelector('[type=date]').value;
+          const d=documentoBarca(barcas.find(b=>b.id===id),fecha,info,"whatsapp");
+          if(ids.has(fecha+id))throw Error("Fila repetida. Revisá fecha y Barca.");
+          ids.add(fecha+id);
+          lote.push(d);
+          mensaje.textContent=info.total+" asistentes · "+info.sinDesglose+" sin desglose";
+        }catch(e){errores++;mensaje.textContent="⚠ "+e.message;}
+      }
+      q("#sumaB").textContent=n+" seleccionadas · "+total+" asistentes calculados · "+errores+" por revisar";
+      q("#balanceB").textContent=total+" asistentes calculados";
+      if(boton)boton.disabled=!!errores||!n||n>30;
+      return lote;
+    }
+    vista.oninput=revisar;
+    q("#aplicarB").onclick=()=>{
+      articulos.forEach((a,i)=>{const f=a.querySelector("[type=date]");if(!f.value&&!filas[i].fechaTexto&&a.querySelector("input").checked)f.value=q("#comunB").value;});revisar();
+    };
+    revisar();
+    if(boton)boton.onclick=async()=>{
+      const datos=revisar();
+      if(boton.disabled||!confirm("¿Guardar estas reuniones? Verificá las fechas y totales.\n"+datos.map(d=>d.fecha+" · "+d.barca+" · "+d.total).join("\n")))return;
+      root.querySelectorAll("input,button,textarea,select").forEach(e=>e.disabled=true);
+      try{
+        await escribirBarcas(datos);
+        vista.oninput=null;
+        vista.textContent=datos.length+" reuniones guardadas. Mostrando la semana de la primera reunión.";
+        texto.value="";
+        await cargarPanelSemanalBarcas(c,barcas,new Date(datos[0].fecha+"T12:00:00"));
+      }catch(e){alert(e.message);}
+      finally{root.querySelectorAll("input,button,textarea,select").forEach(e=>e.disabled=false);}
+    };
+  }
 }
