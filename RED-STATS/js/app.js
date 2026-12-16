@@ -19,7 +19,7 @@ import {
   serverTimestamp,
   doc,
   getDoc,
-  setDoc
+  setDoc, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 
 import { renderProgramaciones } from "./modules/programaciones.js";
@@ -4330,6 +4330,10 @@ async function configurarEventosProgramaciones() {
       }
 
 
+      if (!diaValido(servicioSelect.value,fechaInput.value)) {
+        alert("La fecha no corresponde al día del servicio.");
+        return;
+      }
       try {
 
         if (botonGuardar) {
@@ -4934,6 +4938,30 @@ if (
 // REPORTES
 // ======================================================
 
+function diaValido(servicio,fecha){
+  const dia={martes:2,jueves:4,domingo8:0,domingo10:0}[servicio];
+  return dia===undefined || new Date(fecha+"T12:00:00").getDay()===dia;
+}
+
+async function corregirFechas(grupo,fecha){
+  await runTransaction(db,async tx=>{
+    const cambios=[];
+    for(const p of grupo){
+      const ref=doc(db,"programaciones",p.id);
+      const actual=(await tx.get(ref)).data();
+      if(!actual || actual.fecha!==p.fecha || actual.servicio!==p.servicio || actual.ministerio!==p.ministerio || actual.hora!==p.hora || actual.nombreEvento!==p.nombreEvento)
+        throw Error("La programación cambió o usa un formato antiguo. Revisala antes de continuar.");
+      const rep=doc(db,"reportes",actual.reporteId || p.id);
+      const r=(await tx.get(rep)).data();
+      if(!r && (actual.reporteId || actual.estado==="completado")) throw Error("No se encontró el reporte vinculado.");
+      if(r && ((r.programacionId && r.programacionId!==p.id) || (r.ministerio && r.ministerio!==p.ministerio) || (r.servicio && r.servicio!==p.servicio))) throw Error("El reporte pertenece a otra programación o servicio.");
+      cambios.push(ref);
+      if(r) cambios.push(rep);
+    }
+    for(const ref of cambios) tx.update(ref,{fecha});
+  });
+}
+
 async function cargarReportesUsuario(
   datosUsuario,
   rol,
@@ -5211,130 +5239,85 @@ async function cargarReportesUsuario(
     // MOSTRAR REPORTES
     // ====================================================
 
-    listaReportes.innerHTML =
-      programaciones
-        .map((programacion) => {
-
-          const nombreMinisterio =
-            obtenerNombreMinisterio(
-              programacion.ministerio
-            );
-
-
-          const nombreServicio =
-        programacion.servicio === "especial"
-          ? programacion.nombreEvento ||
-            "Evento especial"
-          : obtenerNombreServicio(
-              programacion.servicio
-            );
-
-
-          const estado =
-            programacion.estado ||
-            "pendiente";
-
-
-          const esPendiente =
-            estado === "pendiente";
-
-
-          return `
-            <article class="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-
-              <div class="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-
-                <div>
-
-                  <div class="flex flex-wrap items-center gap-2">
-
-                    <span
-                      class="rounded-full px-3 py-1 text-xs font-bold ${
-                        esPendiente
-                          ? "bg-amber-100 text-amber-700"
-                          : "bg-green-100 text-green-700"
-                      }"
-                    >
-                      ${
-                        esPendiente
-                          ? "⏳ Pendiente"
-                          : "✅ Recibido"
-                      }
-                    </span>
-
-
-                    <span class="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">
-                      ${nombreMinisterio}
-                    </span>
-
-                  </div>
-
-
-                  <h3 class="mt-4 text-2xl font-black text-blue-950">
-                    ${nombreServicio}
-                  </h3>
-
-
-                  <p class="mt-1 text-sm text-slate-500">
-                    ${
-                      formatearFechaReporte(
-                        programacion.fecha
-                      )
-                    }
-                    ·
-                    ${
-                      formatearHoraReporte(
-                        programacion.hora
-                      )
-                    }
-                  </p>
-
-
-                  <p class="mt-3 text-sm text-slate-600">
-
-                    Responsable:
-
-                    <span class="font-bold text-blue-950">
-                      ${
-                        programacion.responsable
-                          ?.nombre ||
-                        "Sin responsable"
-                      }
-                    </span>
-
-                  </p>
-
-                </div>
-
-
-               <button
-  type="button"
-  class="btnAbrirReporte rounded-xl bg-blue-900 px-5 py-3 font-bold text-white transition hover:bg-blue-800"
-  data-id="${programacion.id}"
-  data-ministerio="${programacion.ministerio}"
-  data-servicio="${programacion.servicio}"
-  data-nombre-evento="${programacion.nombreEvento || ""}"
-  data-fecha="${programacion.fecha}"
-  data-estado="${estado}"
-  data-responsable="${programacion.responsable?.nombre || ""}"
->
-                  ${
-                    esPendiente
-                      ? "Abrir reporte"
-                      : "Ver reporte"
-                  }
-                </button>
-
-              </div>
-
-            </article>
-          `;
-
-        })
-        .join("");
-
-
-    // ====================================================
+    const esc = x => String(x ?? "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+    const grupos = new Map();
+    for (const p of programaciones) {
+      const clave = JSON.stringify([p.fecha,p.servicio,p.hora,p.nombreEvento || ""]);
+      if (!grupos.has(clave)) grupos.set(clave,[]);
+      grupos.get(clave).push(p);
+    }
+    const servicios = [...grupos.values()].sort(([a],[b]) =>
+      (b.fecha+" "+b.hora).localeCompare(a.fecha+" "+a.hora));
+    const pendiente = p => !p.estado || p.estado==="pendiente";
+    const sinAsignar = g => esAdministrador ? MINISTERIOS_REPORTES_REGULARES.filter(m=>!g.some(x=>x.ministerio===m)) : [];
+    const titulo = p => p.servicio==="especial" ? (p.nombreEvento || "Evento especial")+" · "+p.hora : obtenerNombreServicio(p.servicio);
+    listaReportes.innerHTML = `
+      <div class="flex flex-wrap gap-2 items-center">
+        <select aria-label="Mes" class="rounded-xl border p-3"><option value="">Todos los meses</option>
+        ${[...new Set(servicios.map(([p])=>String(p.fecha).slice(0,7)))].map(m=>`<option value="${esc(m)}">${esc(m.split("-").reverse().join("/"))}</option>`).join("")}</select>
+        <select aria-label="Estado del servicio" class="rounded-xl border p-3"><option value="">Todos los servicios</option><option value="p">Con pendientes</option><option value="c">Completos</option></select>
+        <input type="search" aria-label="Buscar reportes" placeholder="Servicio, ministerio o responsable" class="min-w-0 flex-1 rounded-xl border p-3" style="flex-basis:240px">
+      </div>
+      <div class="flex items-center justify-between gap-2"><button type="button" class="rounded-xl border bg-white p-2">‹ Anterior</button><span aria-live="polite" class="text-sm text-slate-600"></span><button type="button" class="rounded-xl border bg-white p-2">Siguiente ›</button></div>
+      <div class="space-y-3"></div>`;
+    const [mes,filtro] = listaReportes.querySelectorAll("select");
+    const buscar = listaReportes.querySelector("input");
+    const [antes,despues] = listaReportes.querySelectorAll("button");
+    const indicador = listaReportes.querySelector("span");
+    const panel = listaReportes.lastElementChild;
+    const normal = x => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+    let pagina=0;
+    function pintar(){
+      const filas = servicios.filter(g => String(g[0].fecha).startsWith(mes.value)
+        && (!filtro.value || (g.some(pendiente)||sinAsignar(g).length>0)===(filtro.value==="p"))
+        && normal([titulo(g[0]),g[0].fecha,...g.flatMap(p=>[obtenerNombreMinisterio(p.ministerio),p.responsable?.nombre])].join(" ")).includes(normal(buscar.value.trim())));
+      const total=Math.ceil(filas.length/6);
+      antes.disabled=pagina===0;
+      despues.disabled=pagina+1>=total;
+      indicador.textContent=total ? `${filas.length} servicios · ${pagina+1} de ${total}` : "Sin resultados";
+      const visibles=filas.slice(pagina*6,pagina*6+6);
+      panel.innerHTML=visibles.map(g=>{
+        const p=g[0], faltan=g.filter(pendiente), libres=sinAsignar(g);
+        return `<details class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <summary class="cursor-pointer p-4 font-bold text-blue-950">
+            ${esc(formatearFechaReporte(p.fecha))} · ${esc(titulo(p))}
+            <span class="ml-2 text-sm ${faltan.length || libres.length?"text-amber-700":"text-green-700"}">${g.length-faltan.length}/${g.length+libres.length} recibidos</span>
+            ${faltan.length?`<div class="mt-2 text-sm font-normal text-amber-700">Pendientes · ${faltan.map(x=>esc(obtenerNombreMinisterio(x.ministerio))).join(", ")}</div>`:""}
+            ${libres.length?`<div class="mt-2 text-sm font-normal text-amber-700">Sin programar · ${libres.map(m=>esc(obtenerNombreMinisterio(m))).join(", ")}</div>`:""}
+          </summary>
+          ${g.map(x=>`<div class="flex flex-wrap items-center justify-between gap-2 border-t p-4">
+            <div><strong>${esc(obtenerNombreMinisterio(x.ministerio))}</strong> · ${pendiente(x)?"Pendiente":"Recibido"}<div class="text-sm text-slate-500">${esc(x.responsable?.nombre || "Sin responsable")}</div></div>
+            <button type="button" class="btnAbrirReporte rounded-xl bg-blue-900 px-4 py-2 font-bold text-white"
+              data-id="${esc(x.id)}" data-ministerio="${esc(x.ministerio)}" data-servicio="${esc(x.servicio)}" data-nombre-evento="${esc(x.nombreEvento)}" data-fecha="${esc(x.fecha)}" data-estado="${esc(x.estado||"pendiente")}" data-responsable="${esc(x.responsable?.nombre)}">${pendiente(x)?"Abrir":"Ver"} reporte</button>
+          </div>`).join("")}
+          ${esAdministrador?`<details class="border-t p-4"><summary class="cursor-pointer font-bold text-blue-900">Corregir fecha</summary>
+          <form class="mt-3 flex flex-wrap gap-2"><select aria-label="Programaciones a corregir" class="rounded-xl border p-2">${g.map(x=>`<option value="${esc(x.id)}">${esc(obtenerNombreMinisterio(x.ministerio))}</option>`).join("")}${g.length>1?'<option value="">Todo el servicio</option>':""}</select>
+          <input type="date" required aria-label="Nueva fecha" value="${esc(p.fecha)}" class="rounded-xl border p-2"><button class="rounded-xl bg-blue-900 p-2 text-white">Guardar fecha</button></form></details>`:""}
+        </details>`;
+      }).join("");
+      panel.querySelectorAll("form").forEach((form,i)=>form.onsubmit=async e=>{
+        e.preventDefault();
+        const [sel,input,btn]=form.elements;
+        const grupo=visibles[i].filter(p=>!sel.value || p.id===sel.value);
+        const fecha=input.value;
+        if(!diaValido(grupo[0].servicio,fecha)) return alert("La fecha no corresponde al día del servicio.");
+        if(programaciones.some(x=>x.fecha===fecha && grupo.some(p=>x.id!==p.id && x.servicio===p.servicio && x.ministerio===p.ministerio && (p.servicio!=="especial" || (x.nombreEvento===p.nombreEvento && x.hora===p.hora))))) return alert("Ya existe una programación para ese ministerio y servicio en la fecha elegida.");
+        if(!confirm(`¿Guardar la fecha ${fecha} para ${grupo.map(x=>obtenerNombreMinisterio(x.ministerio)).join(", ")} y sus reportes vinculados?`)) return;
+        btn.disabled=true;
+        try {
+          await corregirFechas(grupo,fecha);
+          alert("Fecha guardada. Si ya sincronizaste estadísticas, revisá el consolidado.");
+          await cargarReportesUsuario(datosUsuario,rol,ministerioStats);
+        } catch(err){alert("No se guardaron los cambios. "+err.message);}
+        finally {btn.disabled=false;}
+      });
+      enlazar();
+    }
+    antes.onclick=()=>{if(pagina>0){pagina--;pintar();}};
+    despues.onclick=()=>{pagina++;pintar();};
+    for(const control of [mes,filtro,buscar]) control.oninput=()=>{pagina=0;pintar();};
+    pintar();
+    function enlazar(){
     // ABRIR REPORTE
     // ====================================================
 
@@ -5772,6 +5755,7 @@ renderComunicaciones(
       });
 
 
+    }
   } catch (error) {
 
     console.error(
