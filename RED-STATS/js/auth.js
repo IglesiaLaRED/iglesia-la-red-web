@@ -243,6 +243,13 @@ async function verificarUsuario(user) {
   const datosUsuario =
     usuarioSnap.data();
 
+  if (datosUsuario.rol === "superadmin" &&
+      (!user.emailVerified || !(datosUsuario.uidStats === user.uid ||
+       (correo === "iglesialared3@gmail.com" && !("uidStats" in datosUsuario))))) {
+    await signOut(auth);
+    throw new Error("Revisá el UID y la verificación del correo del superadministrador.");
+  }
+
 
   // ====================================================
   // USUARIO INACTIVO
@@ -613,3 +620,6 @@ onAuthStateChanged(
 
   }
 );
+
+
+
