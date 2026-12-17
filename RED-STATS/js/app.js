@@ -4422,6 +4422,7 @@ async function configurarEventosProgramaciones() {
 
 
         cerrarModalProgramacion();
+        await cargarProgramaciones(datosProgramacion.fecha);
 
               } catch (error) {
 
@@ -4528,417 +4529,109 @@ servicioSelect?.addEventListener(
   // CARGAR PROGRAMACIONES
   // ====================================================
 
-  async function cargarProgramaciones() {
-
-    if (!listaProgramaciones) {
-      return;
-    }
-
-// ====================================================
-// MOSTRAR SOLO SEMANA ACTUAL Y FUTURAS
-// ====================================================
-
-const hoy = new Date();
-
-hoy.setHours(0, 0, 0, 0);
-
-
-// Obtener el lunes de la semana actual
-const inicioSemana = new Date(hoy);
-
-const diaSemana =
-  hoy.getDay();
-
-const diferenciaLunes =
-  diaSemana === 0
-    ? -6
-    : 1 - diaSemana;
-
-inicioSemana.setDate(
-  hoy.getDate() + diferenciaLunes
-);
-
-
-const anioInicio =
-  inicioSemana.getFullYear();
-
-const mesInicio =
-  String(
-    inicioSemana.getMonth() + 1
-  ).padStart(2, "0");
-
-const diaInicio =
-  String(
-    inicioSemana.getDate()
-  ).padStart(2, "0");
-
-
-const fechaInicioSemana =
-  `${anioInicio}-${mesInicio}-${diaInicio}`;
-
-    
-    listaProgramaciones.innerHTML = `
-      <div class="flex min-h-52 items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center">
-
-        <div>
-
-          <div class="text-4xl">
-            ⏳
-          </div>
-
-          <p class="mt-3 font-bold text-blue-950">
-            Cargando programaciones...
-          </p>
-
-        </div>
-
-      </div>
-    `;
-
-
+  let cargaAgenda=0;
+  async function cargarProgramaciones(fechaElegida) {
+    if (!listaProgramaciones) return;
+    const turno=++cargaAgenda;
+    listaProgramaciones.textContent="Cargando programaciones…";
     try {
-
-      const consulta =
-        query(
-          collection(
-            db,
-            "programaciones"
-          ),
-          orderBy(
-            "fecha",
-            "desc"
-          )
-        );
-
-
-      const resultado =
-        await getDocs(
-          consulta
-        );
-
-
-      if (resultado.empty) {
-
-        listaProgramaciones.innerHTML = `
-          <div class="flex min-h-52 items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center">
-
-            <div>
-
-              <div class="text-5xl">
-                📅
-              </div>
-
-              <p class="mt-4 font-bold text-blue-950">
-                No hay programaciones registradas
-              </p>
-
-              <p class="mt-2 text-sm text-slate-500">
-                Crea la primera programación de RED Stats.
-              </p>
-
-            </div>
-
-          </div>
-        `;
-
-        return;
-
-      }
-
-
-      listaProgramaciones.innerHTML =
-        resultado.docs
-          .map((documento) => {
-
-            const datos =
-  documento.data();
-
-
-// ==================================================
-// NORMALIZAR MINISTERIO
-// Compatible con estructura nueva y antigua
-// ==================================================
-
-const ministerio =
-  datos.ministerio &&
-  typeof datos.ministerio === "object"
-    ? datos.ministerio.id || ""
-    : datos.ministerio || "";
-
-
-// ==================================================
-// NORMALIZAR SERVICIO
-// Compatible con estructura nueva y antigua
-// ==================================================
-
-const servicio =
-  datos.servicio &&
-  typeof datos.servicio === "object"
-    ? datos.servicio.id || ""
-    : datos.servicio || "";
-
-
-// ==================================================
-// NORMALIZAR FECHA Y HORA
-// ==================================================
-
-let fecha =
-  datos.fecha || "";
-
-let hora =
-  datos.hora || "";
-
-
-if (
-  fecha &&
-  typeof fecha.toDate === "function"
-) {
-
-  const fechaJS =
-    fecha.toDate();
-
-  const anio =
-    fechaJS.getFullYear();
-
-  const mes =
-    String(
-      fechaJS.getMonth() + 1
-    ).padStart(2, "0");
-
-  const dia =
-    String(
-      fechaJS.getDate()
-    ).padStart(2, "0");
-
-
-  fecha =
-  `${anio}-${mes}-${dia}`;
-
-
-  // Si el documento antiguo no tiene
-  // una hora separada, tomarla del Timestamp
-  if (!hora) {
-
-    const horas =
-      String(
-        fechaJS.getHours()
-      ).padStart(2, "0");
-
-    const minutos =
-      String(
-        fechaJS.getMinutes()
-      ).padStart(2, "0");
-
-    hora =
-  `${horas}:${minutos}`;
-
-  }
-
-}
-
-
-// ==================================================
-// PROGRAMACIÓN NORMALIZADA
-// ==================================================
-
-const programacion = {
-
-  ...datos,
-
-  ministerio,
-  servicio,
-  fecha,
-  hora
-
-};
-
-// ==================================================
-// OCULTAR PROGRAMACIONES HISTÓRICAS
-// ==================================================
-
-if (
-  programacion.fecha &&
-  programacion.fecha < fechaInicioSemana
-) {
-
-  return "";
-
-}
-            const estado =
-              programacion.estado ||
-              "pendiente";
-
-
-            const esPendiente =
-              estado === "pendiente";
-
-
-            return `
-              <article class="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-
-                <div class="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-
-                  <div>
-
-                    <div class="flex flex-wrap items-center gap-2">
-
-                      <span
-                        class="rounded-full px-3 py-1 text-xs font-bold ${
-                          esPendiente
-                            ? "bg-amber-100 text-amber-700"
-                            : "bg-green-100 text-green-700"
-                        }"
-                      >
-                        ${
-                          esPendiente
-                            ? "⏳ Pendiente"
-                            : "✅ Completado"
-                        }
-                      </span>
-
-                      <span class="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">
-                        ${
-                          obtenerNombreMinisterio(
-                            programacion.ministerio
-                          )
-                        }
-                      </span>
-
-                    </div>
-
-
-                    <h3 class="mt-4 text-2xl font-black text-blue-950">
-                    ${
-                      programacion.servicio === "especial"
-                        ? programacion.nombreEvento ||
-                          "Evento especial"
-                        : obtenerNombreServicio(
-                            programacion.servicio
-                          )
-                    }
-                  </h3>
-
-
-                    <p class="mt-1 text-sm text-slate-500">
-                      ${
-                        formatearFechaReporte(
-                          programacion.fecha
-                        )
-                      }
-                      ·
-                      ${
-                        formatearHoraReporte(
-                          programacion.hora
-                        )
-                      }
-                    </p>
-
-
-                    <p class="mt-3 text-sm text-slate-600">
-
-                      Responsable:
-
-                      <span class="font-bold text-blue-950">
-                        ${
-                          programacion.responsable
-                            ?.nombre ||
-                          "Sin responsable"
-                        }
-                      </span>
-
-                    </p>
-
-
-                    ${
-                      programacion.suplente
-                        ?.nombre
-                        ? `
-                          <p class="mt-1 text-sm text-slate-500">
-
-                            Suplente:
-
-                            <span class="font-semibold text-blue-900">
-                              ${
-                                programacion
-                                  .suplente
-                                  .nombre
-                              }
-                            </span>
-
-                          </p>
-                        `
-                        : ""
-                    }
-
-                  </div>
-
-                </div>
-
-              </article>
-            `;
-
-          })
-          .join("");
-
-      // ====================================================
-// SIN PROGRAMACIONES PARA ESTA SEMANA
-// ====================================================
-
-if (
-  !listaProgramaciones.innerHTML.trim()
-) {
-
-  listaProgramaciones.innerHTML = `
-    <div class="flex min-h-52 items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center">
-
-      <div>
-
-        <div class="text-5xl">
-          📅
-        </div>
-
-        <p class="mt-4 font-bold text-blue-950">
-          No hay programaciones para esta semana
-        </p>
-
-        <p class="mt-2 text-sm text-slate-500">
-          Las programaciones anteriores permanecen guardadas como historial.
-        </p>
-
-      </div>
-
-    </div>
-  `;
-
-}
-
-
-    } catch (error) {
-
-      console.error(
-        "Error al cargar programaciones:",
-        error
-      );
-
-
-      listaProgramaciones.innerHTML = `
-        <div class="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-
-          <p class="font-bold text-red-700">
-            No fue posible cargar las programaciones.
-          </p>
-
-        </div>
-      `;
-
+      const res=await getDocs(query(collection(db,"programaciones"),orderBy("fecha","desc")));
+      if(turno!==cargaAgenda||!listaProgramaciones.isConnected)return;
+      agendaSemanal(listaProgramaciones,res.docs.map(d=>d.data()),fechaElegida);
+    } catch(error) {
+      console.error(error);
+      if(turno===cargaAgenda)listaProgramaciones.textContent="No se pudo cargar la programación. Volvé a abrir el módulo.";
     }
-
   }
-
-
-  // ====================================================
-  // INICIAR
-  // ====================================================
+  function diaSV(d){
+    const partes=Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"America/El_Salvador",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(d).map(p=>[p.type,p.value]));
+    return [partes.year+"-"+partes.month+"-"+partes.day,partes.hour+":"+partes.minute];
+  }
+  function semanaSV(d){
+    const t=new Date(d+"T12:00:00Z");
+    const mover=n=>new Date(+t+86400000*(n-(t.getUTCDay()+6)%7)).toISOString().slice(0,10);
+    return [mover(0),mover(6),mover(-7),mover(7)];
+  }
+  function filasAgenda(datos){
+    const id=x=>String(x?.id||x?.nombre||x||"");
+    const nombre=x=>String(typeof x==="string"?x:x?.nombre||"").trim();
+    return datos.map(p=>{
+      const [fecha,h]=p.fecha?.toDate?diaSV(p.fecha.toDate()):[String(p.fecha||"").slice(0,10),""];
+      const s=id(p.servicio),m=id(p.ministerio);
+      const hora=String(p.hora||({martes:"19:00",jueves:"19:00",domingo8:"08:00",domingo10:"10:00"})[s]||h).replace(/^(\d{1,2}:\d{2}).*$/,"$1").padStart(5,"0").replace(/^00000$/,"");
+      const titulo=s==="especial"?p.nombreEvento||"Evento especial":String(obtenerNombreServicio(s)||"Servicio").split(" · ")[0];
+      return {fecha,hora,s,m,titulo,resp:nombre(p.responsable),sup:nombre(p.suplente),estado:p.estado||"pendiente",key:JSON.stringify([fecha,hora,s,titulo])};
+    }).sort((a,b)=>(a.fecha+a.hora).localeCompare(b.fecha+b.hora)||a.m.localeCompare(b.m));
+  }
+  function gruposAgenda(rows){
+    const groups=new Map();
+    for(const r of rows){if(!groups.has(r.key))groups.set(r.key,[]);groups.get(r.key).push(r)}
+    return [...groups.values()];
+  }
+  function agendaSemanal(root,datos,seleccion){
+    const all=filasAgenda(datos),hoy=diaSV(new Date())[0];
+    let fecha=seleccion||hoy,pag=0;
+    const norm=x=>String(x).normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
+    const esc=x=>String(x).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+    const modulo=root.closest("section");
+    const numbers=Array.from(modulo.querySelectorAll(":scope > div > article > p:nth-of-type(2)"));
+    const hint=numbers[0]?.nextElementSibling;
+    if(hint)hint.textContent="Semana seleccionada";
+    const service=modulo.querySelector("#filtroServicio");
+    const min=modulo.querySelector("#filtroMinisterio");
+    const intro=service.parentElement.previousElementSibling?.querySelector("p");
+    if(intro)intro.textContent="Abrí un servicio para ver responsables y suplentes.";
+    service.setAttribute("aria-label","Filtrar por servicio");
+    min.setAttribute("aria-label","Filtrar por ministerio");
+    service.value=min.value="";
+    function agregarOpciones(select,ids,label){
+      const existentes=new Set(Array.from(select.options,o=>o.value));
+      for(const id of new Set(ids))if(id&&!existentes.has(id))select.add(new Option(label(id),id));
+    }
+    agregarOpciones(service,["especial",...all.map(p=>p.s)],s=>s==="especial"?"Eventos especiales":obtenerNombreServicio(s));
+    agregarOpciones(min,["acomodacion","seguridad","comunicaciones",...all.map(p=>p.m)],obtenerNombreMinisterio);
+    root.innerHTML=`<style>
+    .rsagenda{color:#192954;font-size:14px;padding:12px;display:grid;gap:12px}
+    .rsagenda nav,.rsagenda header,.rsagenda .filtros{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .rsagenda button,.rsagenda input,.rsagenda select{border:1px solid #d9e1ed;background:white;color:#192954;padding:9px 12px;border-radius:10px;max-width:100%;font:inherit}
+    .rsagenda button{font-weight:700;cursor:pointer}.rsagenda button:hover{background:#eef5ff}.rsagenda button.actual{background:#1c3371;color:white}
+    .rsagenda input[type=search]{flex:1;min-width:160px}.rsagenda details{background:white;border:1px solid #dee5ef;border-radius:14px;margin-bottom:8px;overflow-wrap:anywhere}
+    .rsagenda summary{cursor:pointer;padding:15px;font-weight:800}.rsagenda summary small{display:block;margin:6px 0 0 16px;font-size:13px;color:#546783;font-weight:500}
+    .rsagenda section{display:grid;grid-template-columns:1fr 2fr 1fr;gap:8px;border-top:1px solid #eef2fa;padding:13px}
+    .rsagenda em{color:#9b5500;font-style:normal}.rsagenda strong{color:#087967}
+    @media(max-width:620px){.rsagenda section{grid-template-columns:1fr}.rsagenda select{width:100%}}
+    </style><div class="rsagenda"><header><button type="button">‹ Anterior</button><button type="button" class="actual">Esta semana</button><button type="button">Siguiente ›</button><input aria-label="Ir a fecha" type="date"></header>
+    <b></b><div class="filtros"><input type="search" aria-label="Buscar asignaciones" placeholder="Responsable, suplente o evento"></div>
+    <div aria-live="polite"></div><div class="grupos"></div><nav><button type="button">‹ Anterior</button><span></span><button type="button">Siguiente ›</button></nav></div>`;
+    const [prev,now,next,back,forward]=root.querySelectorAll("button");
+    const [date,q]=root.querySelectorAll("input");
+    function pintar(){
+      const [a,b]=semanaSV(fecha);
+      date.value=fecha;
+      root.querySelector("b").textContent=formatearFechaReporte(a)+" – "+formatearFechaReporte(b);
+      const week=all.filter(p=>p.fecha>=a&&p.fecha<=b);
+      const active=week.filter(p=>!["cancelado","cancelada","inactivo","inactiva"].includes(norm(p.estado)));
+      const values=[active.length,new Set(active.filter(p=>p.resp&&p.m).map(p=>p.m)).size,gruposAgenda(active).length,active.filter(p=>!p.resp).length];
+      numbers.forEach((el,i)=>{if(i<4)el.textContent=values[i]});
+      const rows=week.filter(p=>(!service.value||service.value===p.s)&&(!min.value||min.value===p.m)&&norm([p.resp,p.sup,p.titulo,obtenerNombreMinisterio(p.m)].join(" ")).includes(norm(q.value)));
+      const groups=gruposAgenda(rows),total=Math.ceil(groups.length/6);
+      root.querySelector("[aria-live]").textContent=groups.length+" servicios · "+rows.length+" asignaciones visibles"+(numbers.length===4?"":" · Semana: "+values.join(" / ")+" (activas, ministerios, servicios, sin responsable)");
+      root.querySelector(".grupos").innerHTML=groups.slice(pag*6,pag*6+6).map(g=>{
+        const p=g[0],faltan=g.filter(x=>!x.resp).length;
+        return `<details><summary>${esc(formatearFechaReporte(p.fecha))} · ${esc(p.titulo)} · ${esc(formatearHoraReporte(p.hora))}
+        <small>${esc([...new Set(g.map(x=>obtenerNombreMinisterio(x.m)||"Sin ministerio"))].join(" · "))} — ${faltan?'<em>'+faltan+' sin responsable</em>':'<strong>'+g.length+' de '+g.length+' asignadas</strong>'}</small></summary>
+        ${g.map(x=>`<section><b>${esc(obtenerNombreMinisterio(x.m)||"Sin ministerio")}</b><div>${esc(x.resp||"Sin responsable")}${x.sup?"<br>Suplente: "+esc(x.sup):""}</div><div>${esc(x.estado)}</div></section>`).join("")}</details>`;
+      }).join("")||(week.length?"Sin coincidencias. Revisá los filtros.":"Sin programaciones esta semana.");
+      root.querySelector("nav").style.display=total>1?"flex":"none";
+      root.querySelector("nav span").textContent=(pag+1)+" de "+total;
+      back.disabled=!pag;forward.disabled=pag+1>=total;
+    }
+    function ir(d){fecha=d;pag=0;pintar()}
+    prev.onclick=()=>ir(semanaSV(fecha)[2]);next.onclick=()=>ir(semanaSV(fecha)[3]);now.onclick=()=>ir(hoy);
+    date.onchange=()=>ir(date.value||hoy);q.oninput=service.onchange=min.onchange=()=>ir(fecha);
+    back.onclick=()=>{if(pag){pag--;pintar()}};forward.onclick=()=>{pag++;pintar()};
+    pintar();
+  }
 
   await cargarServidores();
 
