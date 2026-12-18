@@ -5720,6 +5720,10 @@ async function abrirDigital(panel,analista=false,nombre="") {
     panel.classList.remove("rd-carga");panel.textContent="No se pudo cargar el tablero. "+error.message;
   }
 }
+function adminDeStats(p,u){
+  return p.rol==="comunicaciones" && p.rolStats==="admin" && p.activo===true &&
+    p.estado!=="inactivo" && u.emailVerified && p.uidStats===u.uid;
+}
 function accesoDigital(p,u) {
   return p.activo===true && p.estado!=="inactivo" && p.uidStats===u.uid &&
     u.emailVerified && p.rol==="comunicaciones" && p.rolStats==="analista_digital" &&
@@ -5760,11 +5764,13 @@ onAuthStateChanged(auth,async u=>{
       soloDigital(p.nombre||"Comunicaciones",accesoDigital(p,u));
       return;
     }
+    const delegado=adminDeStats(p,u);
+    if(p.rolStats==="admin" && p.rol==="comunicaciones" && !delegado)throw Error("Revisá el UID y el correo");
     const datosUsuario={uid:u.uid,nombre:p.nombre||u.displayName||"Usuario",correo,
-      rol:p.rol||"coordinador",ministerioStats:p.ministerioStats||null};
+      rol:delegado?"admin":p.rol||"coordinador",ministerioStats:delegado?null:p.ministerioStats||null};
     localStorage.setItem("redStatsUsuario",JSON.stringify(datosUsuario));
     mostrarUsuario(datosUsuario,u);
-    if(menuUsuarios && p.rol==="superadmin" && u.emailVerified && p.uidStats===u.uid){
+    if(menuUsuarios && ((p.rol==="superadmin" && u.emailVerified && p.uidStats===u.uid) || (delegado && p.puedeEditarDigital===true))){
       const b=document.createElement("button");
       b.id="rdDigital";b.type="button";
       b.className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left font-semibold text-blue-100 hover:bg-white/10";
