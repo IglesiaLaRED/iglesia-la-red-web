@@ -397,6 +397,8 @@ let desplazamientoSemanas = 0;
 // ======================================================
 
 function cargarModulo(modulo) {
+  contenidoModulo?.parentElement?.classList.remove("rd-ancho");
+  document.getElementById("rdDigital")?.removeAttribute("aria-current");
   if (modulo === "usuarios" && contenidoModulo) {
     contenidoModulo.className = "mt-7";
     const panel = document.createElement("div");
@@ -5695,13 +5697,27 @@ btnCerrarSesion?.addEventListener(
 // ======================================================
 
 
-async function abrirDigital(panel,analista=false) {
+const rdStyle=document.createElement("style");
+rdStyle.textContent=`
+.rd-ancho{max-width:none!important;padding:12px clamp(8px,1.4vw,24px)!important}
+.rd-ancho>section:not(#contenidoModulo){display:none!important}
+.rd-ancho>#contenidoModulo{padding:0!important;margin:0!important;box-shadow:none!important;background:transparent!important}
+#rdDigital[aria-current]{background:#ffffff25;color:white;box-shadow:inset 3px 0 #55d8d9}
+.rd-carga{display:flex;align-items:center;gap:12px;padding:20px;border-radius:16px;background:white;color:#1a3567;font-weight:600}
+.rd-carga:before{content:"";width:21px;height:21px;border-radius:50%;border:3px solid #d4e4f6;border-top-color:#07869a;animation:rd-spin .85s linear infinite}
+@keyframes rd-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.rd-carga:before{animation:none}}
+`;
+document.head.append(rdStyle);
+async function abrirDigital(panel,analista=false,nombre="") {
+  panel.classList.add("rd-carga");
+  panel.setAttribute("role","status");
   panel.textContent="Abriendo Plataformas digitales…";
   try {
-    const {abrir}=await import("./modulos/nube.js");
-    if(panel.isConnected) await abrir(panel,auth,db,analista);
+    const {abrir}=await import("./modulos/nube.js?v=99");
+    if(panel.isConnected) await abrir(panel,auth,db,analista,nombre);
   } catch(error) {
-    panel.textContent="No se pudo cargar el tablero. "+error.message;
+    panel.classList.remove("rd-carga");panel.textContent="No se pudo cargar el tablero. "+error.message;
   }
 }
 function accesoDigital(p,u) {
@@ -5723,7 +5739,7 @@ function soloDigital(usuario,entrada) {
   panel.append(barra,contenido);
   document.body.replaceChildren(panel);
   document.body.style.overflow="auto";
-  if(entrada)abrirDigital(contenido,true);
+  if(entrada)abrirDigital(contenido,true,usuario);
   else contenido.textContent="Acceso pendiente o perfil no disponible. Volvé a iniciar sesión.";
 }
 let sesionPanel;
@@ -5755,9 +5771,16 @@ onAuthStateChanged(auth,async u=>{
       b.textContent="🌐 Plataformas digitales";
       b.onclick=()=>{
         if(window.innerWidth<1024)cerrarMenu();
+        if(b.hasAttribute("aria-current"))return;
+        document.querySelectorAll(".opcion-menu").forEach(el=>{
+          el.classList.remove("bg-white/15");el.classList.add("text-blue-100");
+        });
+        b.setAttribute("aria-current","page");
+        contenidoModulo.parentElement.classList.add("rd-ancho");
         const panel=document.createElement("div");
         contenidoModulo.replaceChildren(panel);
-        abrirDigital(panel);
+        window.scrollTo(0,0);
+        abrirDigital(panel,false,datosUsuario.nombre);
       };
       menuUsuarios.before(b);
     }
