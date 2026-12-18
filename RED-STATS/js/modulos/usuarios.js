@@ -24,7 +24,8 @@ export async function renderUsuarios(root){
     const email=me.email.toLowerCase();
     const profile=(await getDocFromServer(doc(db,"usuarios",email))).data();
     const active=p=>p.activo!==false && p.estado!=="inactivo";
-    if(!profile||!active(profile)||!["admin","superadmin"].includes(profile.rol))throw Error("Este perfil no puede abrir el directorio.");
+    const consultaStats=profile?.rol==="comunicaciones" && profile.rolStats==="admin" && profile.activo===true && profile.uidStats===me.uid;
+    if(!profile||!active(profile)||(!consultaStats&&!["admin","superadmin"].includes(profile.rol)))throw Error("Este perfil no puede abrir el directorio.");
     const edit=profile.rol==="superadmin" && (profile.uidStats===me.uid ||
       (email==="iglesialared3@gmail.com" && !("uidStats" in profile)));
     if(profile.rol==="superadmin"&&!edit)throw Error("Verificá el UID del perfil.");
