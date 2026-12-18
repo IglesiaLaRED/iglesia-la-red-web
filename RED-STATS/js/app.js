@@ -18,7 +18,7 @@ import {
   orderBy,
   serverTimestamp,
   doc,
-  getDoc,
+  getDoc, getDocFromServer,
   setDoc, runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 
@@ -5694,48 +5694,77 @@ btnCerrarSesion?.addEventListener(
 // PROTEGER EL PANEL
 // ======================================================
 
-onAuthStateChanged(
-  auth,
-  (usuarioFirebase) => {
 
-    if (!usuarioFirebase) {
-
-      localStorage.removeItem(
-        "redStatsUsuario"
-      );
-
-
-      window.location.href =
-        "login.html";
-
-
-      return;
-
-    }
-
-
-    const datosUsuario =
-      obtenerDatosUsuario();
-
-
-mostrarUsuario(
-  datosUsuario,
-  usuarioFirebase
-);
-
-
-// ====================================================
-// CARGAR DASHBOARD INICIAL
-// ====================================================
-
-cargarModulo(
-  "dashboard"
-);
-
-
-pantallaCarga?.classList.add(
-  "hidden"
-);
-
+async function abrirDigital(panel,analista=false) {
+  panel.textContent="Abriendo Plataformas digitales…";
+  try {
+    const {abrir}=await import("./modulos/nube.js");
+    if(panel.isConnected) await abrir(panel,auth,db,analista);
+  } catch(error) {
+    panel.textContent="No se pudo cargar el tablero. "+error.message;
   }
-);
+}
+function accesoDigital(p,u) {
+  return p.activo===true && p.estado!=="inactivo" && p.uidStats===u.uid &&
+    u.emailVerified && p.rol==="comunicaciones" && p.rolStats==="analista_digital" &&
+    p.puedeEditarDigital===true;
+}
+function soloDigital(usuario,entrada) {
+  const panel=document.createElement("main");
+  panel.style.cssText="background:#eef4fa;min-height:100vh;padding:12px";
+  const barra=document.createElement("header");
+  barra.style.cssText="display:flex;justify-content:space-between;padding:12px;font-weight:700;color:#162957";
+  barra.textContent="RED STATS · "+usuario;
+  const salir=document.createElement("button");
+  salir.textContent="Cerrar sesión";
+  salir.onclick=()=>signOut(auth);
+  barra.append(salir);
+  const contenido=document.createElement("div");
+  panel.append(barra,contenido);
+  document.body.replaceChildren(panel);
+  document.body.style.overflow="auto";
+  if(entrada)abrirDigital(contenido,true);
+  else contenido.textContent="Acceso pendiente o perfil no disponible. Volvé a iniciar sesión.";
+}
+let sesionPanel;
+onAuthStateChanged(auth,async u=>{
+  if(!u){
+    localStorage.removeItem("redStatsUsuario");
+    location.replace("login.html");
+    return;
+  }
+  if(sesionPanel && sesionPanel!==u.uid){location.reload();return}
+  sesionPanel=u.uid;
+  try {
+    const correo=u.email.toLowerCase();
+    const p=(await getDocFromServer(doc(db,"usuarios",correo))).data();
+    if(auth.currentUser?.uid!==u.uid)return;
+    if(!p||p.activo===false||p.estado==="inactivo")throw Error("Perfil inactivo");
+    if(p.rolStats==="analista_digital"){
+      soloDigital(p.nombre||"Comunicaciones",accesoDigital(p,u));
+      return;
+    }
+    const datosUsuario={uid:u.uid,nombre:p.nombre||u.displayName||"Usuario",correo,
+      rol:p.rol||"coordinador",ministerioStats:p.ministerioStats||null};
+    localStorage.setItem("redStatsUsuario",JSON.stringify(datosUsuario));
+    mostrarUsuario(datosUsuario,u);
+    if(menuUsuarios && p.rol==="superadmin" && u.emailVerified && p.uidStats===u.uid){
+      const b=document.createElement("button");
+      b.id="rdDigital";b.type="button";
+      b.className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left font-semibold text-blue-100 hover:bg-white/10";
+      b.textContent="🌐 Plataformas digitales";
+      b.onclick=()=>{
+        if(window.innerWidth<1024)cerrarMenu();
+        const panel=document.createElement("div");
+        contenidoModulo.replaceChildren(panel);
+        abrirDigital(panel);
+      };
+      menuUsuarios.before(b);
+    }
+    cargarModulo("dashboard");
+    pantallaCarga?.classList.add("hidden");
+  } catch(e){
+    console.error(e);
+    if(auth.currentUser?.uid===u.uid)soloDigital("RED Stats",false);
+  }
+});
