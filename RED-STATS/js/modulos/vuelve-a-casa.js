@@ -18,24 +18,60 @@ function el(tag,cls="",text=""){
 function add(parent,...nodes){parent.append(...nodes);return parent;}
 function boton(label,cls=""){const b=el("button","vc-btn "+cls,label);b.type="button";return b;}
 function option(value,label){const o=el("option","",label);o.value=value;return o;}
-function csvCell(v){
-  let s=String(v??"");if(/^[\s\uFEFF]*[=+\-@\t\r\n]/.test(s))s="'"+s;
-  return '"'+s.replace(/"/g,'""')+'"';
+// Exportación XLSX local, sin dependencias externas ni transferencia de datos.
+function xmlText(v){
+  return String(v??"").replace(/_x[0-9a-fA-F]{4}_/g,m=>"_x005F_"+m.slice(1))
+    .replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu,"")
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
-function downloadRows(filename,head,rows){
-  const data=[head,...rows].map(row=>row.map(csvCell).join(",")).join("\r\n");
-  const url=URL.createObjectURL(new Blob(["\uFEFF",data],{type:"text/csv;charset=utf-8"}));
+function zipXlsx(files){
+  const enc=new TextEncoder(), chunks=[], central=[];
+  const table=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0;});
+  const crc=b=>{let c=0xffffffff;for(const v of b)c=table[(c^v)&255]^(c>>>8);return (c^0xffffffff)>>>0;};
+  const block=(n,fields)=>{const b=new Uint8Array(n),d=new DataView(b.buffer);for(const [o,v,s] of fields)s===2?d.setUint16(o,v,true):d.setUint32(o,v,true);return b;};
+  let offset=0,cdSize=0;
+  for(const [path,xml] of Object.entries(files)){
+    const name=enc.encode(path),data=enc.encode(xml),c=crc(data),n=data.length,l=name.length;
+    const h=block(30,[[0,0x04034b50],[4,20,2],[12,33,2],[14,c],[18,n],[22,n],[26,l,2]]);
+    const d=block(46,[[0,0x02014b50],[4,20,2],[6,20,2],[14,33,2],[16,c],[20,n],[24,n],[28,l,2],[42,offset]]);
+    chunks.push(h,name,data);central.push(d,name);offset+=30+l+n;cdSize+=46+l;
+  }
+  const count=Object.keys(files).length;
+  return new Blob([...chunks,...central,block(22,[[0,0x06054b50],[8,count,2],[10,count,2],[12,cdSize],[16,offset]])],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function xlsxBook(sheet,head,rows,widths){
+  const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main",rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    pkg="http://schemas.openxmlformats.org/package/2006/relationships",decl='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const col=i=>String.fromCharCode(65+i), range="A1:"+col(head.length-1)+(rows.length+1);
+  const cells=[head,...rows].map((row,i)=>'<row r="'+(i+1)+'"'+(i===0?' ht="36" customHeight="1"':'')+'>'+row.map((v,j)=>{
+    const ref=col(j)+(i+1),style=i===0?1:2;
+    return typeof v==="number"&&Number.isFinite(v)?'<c r="'+ref+'" s="'+style+'"><v>'+v+'</v></c>':
+      '<c r="'+ref+'" s="'+style+'" t="inlineStr"><is><t xml:space="preserve">'+xmlText(v)+'</t></is></c>';
+  }).join("")+'</row>').join("");
+  const cols=widths.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join("");
+  const styles='<styleSheet xmlns="'+ns+'"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF183769"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyAlignment="1" applyFont="1" applyFill="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  return zipXlsx({
+    "[Content_Types].xml":decl+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+    "_rels/.rels":decl+'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    "xl/workbook.xml":decl+'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets><sheet name="'+xmlText(sheet)+'" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels":decl+'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>',
+    "xl/styles.xml":decl+styles,
+    "xl/worksheets/sheet1.xml":decl+'<worksheet xmlns="'+ns+'"><dimension ref="'+range+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>'+cols+'</cols><sheetData>'+cells+'</sheetData><autoFilter ref="'+range+'"/></worksheet>'
+  });
+}
+function downloadRows(filename,sheet,head,rows,widths){
+  const url=URL.createObjectURL(xlsxBook(sheet,head,rows,widths));
   const a=document.createElement("a");a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function downloadCsv(rows){
-  downloadRows("Vuelve_a_Casa_2027.csv",["Fecha (El Salvador)","Servidor que invita","Persona invitada","Estado","Solicitudes vigentes al mismo nombre","Servidores distintos por nombre","Observación"],
+function downloadExcel(rows){
+  downloadRows("Vuelve_a_Casa_2027.xlsx","Registro de invitaciones",["Fecha (El Salvador)","Servidor que invita","Persona invitada","Estado","Solicitudes vigentes al mismo nombre","Servidores distintos por nombre","Observación"],
     rows.map(r=>[fmt(r.fecha),r.servidor,r.invitado,EST[r.estado],r.grupoN??0,r.grupoServidores??0,
-      [r.multi?"Varios servidores":"",r.repetida?"Revisar mismo servidor":"",r.contactosDistintos?"Verificar identidad":""].filter(Boolean).join(" · ")]));
+      [r.multi?"Varios servidores":"",r.repetida?"Revisar mismo servidor":"",r.contactosDistintos?"Verificar identidad":""].filter(Boolean).join(" · ")]),[25,36,37,26,25,25,42]);
 }
 function downloadGrupos(grupos){
-  downloadRows("Vuelve_a_Casa_2027_por_invitado.csv",["Nombre invitado","Solicitudes vigentes","Servidores por nombre","Quiénes invitan (solicitudes)","Revisión"],
+  downloadRows("Vuelve_a_Casa_2027_por_invitado.xlsx","Por invitado",["Nombre invitado","Solicitudes vigentes","Servidores por nombre","Quiénes invitan (solicitudes)","Revisión"],
     grupos.map(g=>[g.nombre,g.n,g.servidores.size,[...g.servidores.values()].map(v=>v.nombre+" ("+v.n+")").join("; "),
-      [g.repetida?"Revisar mismo servidor":"",g.contactos.size>1?"Verificar identidad":""].filter(Boolean).join(" · ")]));
+      [g.repetida?"Revisar mismo servidor":"",g.contactos.size>1?"Verificar identidad":""].filter(Boolean).join(" · ")]),[37,22,24,60,35]);
 }
 function counts(rows){
   const active=rows.filter(r=>r.estado!=="anulada");
@@ -158,7 +194,7 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
   const filtro=el("select");filtro.append(option("","Todos los estados"),...Object.entries(EST).map(([k,v])=>option(k,v)));
   const duplicados=el("select");duplicados.append(option("","Todos los registros"),option("multi","Varios servidores"),option("si","Revisar mismo servidor"),option("contacto","Verificar identidad"));
   const label=(txt,node)=>add(el("label","vc-field"),el("span","",txt),node);
-  const refrescar=boton("Actualizar","vc-primary"), exportar=boton("Excel / CSV"), copiar=boton("Copiar resumen"), imprimir=boton("Imprimir / PDF");
+  const refrescar=boton("Actualizar","vc-primary"), exportar=boton("Descargar Excel (.xlsx)"), copiar=boton("Copiar resumen"), imprimir=boton("Imprimir / PDF");
   const contacto=el("input");contacto.type="checkbox";const contactLabel=el("label","vc-muted");add(contactLabel,contacto,document.createTextNode(" Mostrar contacto"));
   add(statusBox,label("Buscar",buscar),label("Estado",filtro),label("Revisión",duplicados),refrescar,exportar,copiar,imprimir);
   const result=el("p","vc-muted"), tablewrap=el("div","vc-tablewrap"), pages=el("div","vc-pages");
@@ -166,7 +202,7 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
   add(records,el("h2","","Registro de invitaciones"),statusBox,contactLabel,result,tablewrap,pages);
   const buscarGrupo=el("input");buscarGrupo.type="search";buscarGrupo.placeholder="Buscar invitado o servidor";
   const filtroGrupo=el("select");filtroGrupo.append(option("","Todos los invitados"),option("multi","Varios servidores"),option("repetida","Revisar mismo servidor"),option("contacto","Verificar identidad"));
-  const exportarGrupo=boton("Exportar por invitado / CSV"), grupoResult=el("p","vc-muted"), grupoWrap=el("div","vc-tablewrap");
+  const exportarGrupo=boton("Exportar por invitado / Excel"), grupoResult=el("p","vc-muted"), grupoWrap=el("div","vc-tablewrap");
   const grupoPrev=boton("Anterior"),grupoNext=boton("Siguiente"),grupoLabel=el("span");
   add(grupoPanel,el("h2","","Invitaciones por persona invitada"),el("p","vc-muted","Cada servidor cuenta. Los nombres coincidentes se agrupan para consultar quiénes invitaron, sin fusionar ni eliminar solicitudes. Los posibles homónimos o alias requieren verificación."),
     add(el("div","vc-toolbar"),label("Buscar",buscarGrupo),label("Mostrar",filtroGrupo),exportarGrupo),
@@ -301,7 +337,7 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
   grupoPrev.onclick=()=>{grupoPage--;renderGrupos();};grupoNext.onclick=()=>{grupoPage++;renderGrupos();};
   exportarGrupo.onclick=()=>{if(ready&&live())downloadGrupos(gruposFiltrados());};
   refrescar.onclick=()=>load();
-  exportar.onclick=()=>{if(ready&&live())downloadCsv(filtered());};
+  exportar.onclick=()=>{if(ready&&live())downloadExcel(filtered());};
   copiar.onclick=async()=>{if(!ready||!live())return;try{await navigator.clipboard.writeText(resumen(rows));mensaje("Resumen sin datos personales copiado.");}catch{mensaje("No se pudo copiar. Usá Imprimir / PDF.",true);}};
   imprimir.onclick=()=>{if(ready&&live())try{printResumen(rows);}catch{mensaje("Habilitá las ventanas emergentes para imprimir.",true);}};
   controls();await load();
