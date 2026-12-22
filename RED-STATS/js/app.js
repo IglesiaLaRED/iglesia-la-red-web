@@ -399,6 +399,7 @@ let desplazamientoSemanas = 0;
 function cargarModulo(modulo) {
   contenidoModulo?.parentElement?.classList.remove("rd-ancho");
   document.getElementById("rdDigital")?.removeAttribute("aria-current");
+  document.getElementById("rdCasa")?.removeAttribute("aria-current");
   if (modulo === "usuarios" && contenidoModulo) {
     contenidoModulo.className = "mt-7";
     const panel = document.createElement("div");
@@ -1164,6 +1165,7 @@ if (
         )
         .join("");
     
+    if(document.getElementById("rdCasa")?.hasAttribute("aria-current"))return;
     contenidoModulo.innerHTML = `
       <div>
 
@@ -1379,6 +1381,7 @@ if (btnSemanaSiguiente) {
     );
 
 
+    if(document.getElementById("rdCasa")?.hasAttribute("aria-current"))return;
     contenidoModulo.innerHTML = `
       <div class="py-12 text-center">
 
@@ -5702,7 +5705,7 @@ rdStyle.textContent=`
 .rd-ancho{max-width:none!important;padding:12px clamp(8px,1.4vw,24px)!important}
 .rd-ancho>section:not(#contenidoModulo){display:none!important}
 .rd-ancho>#contenidoModulo{padding:0!important;margin:0!important;box-shadow:none!important;background:transparent!important}
-#rdDigital[aria-current]{background:#ffffff25;color:white;box-shadow:inset 3px 0 #55d8d9}
+#rdDigital[aria-current],#rdCasa[aria-current]{background:#ffffff25;color:white;box-shadow:inset 3px 0 #55d8d9}
 .rd-carga{display:flex;align-items:center;gap:12px;padding:20px;border-radius:16px;background:white;color:#1a3567;font-weight:600}
 .rd-carga:before{content:"";width:21px;height:21px;border-radius:50%;border:3px solid #d4e4f6;border-top-color:#07869a;animation:rd-spin .85s linear infinite}
 @keyframes rd-spin{to{transform:rotate(360deg)}}
@@ -5781,12 +5784,47 @@ onAuthStateChanged(auth,async u=>{
         document.querySelectorAll(".opcion-menu").forEach(el=>{
           el.classList.remove("bg-white/15");el.classList.add("text-blue-100");
         });
+        document.getElementById("rdCasa")?.removeAttribute("aria-current");
         b.setAttribute("aria-current","page");
         contenidoModulo.parentElement.classList.add("rd-ancho");
         const panel=document.createElement("div");
         contenidoModulo.replaceChildren(panel);
         window.scrollTo(0,0);
         abrirDigital(panel,false,datosUsuario.nombre);
+      };
+      menuUsuarios.before(b);
+    }
+    // Vuelve a Casa · acceso específico, independiente del rol general.
+    document.getElementById("rdCasa")?.remove();
+    const casaSupervisor=p.rol==="superadmin" && u.emailVerified && p.uidStats===u.uid;
+    const casaIdentidad=u.emailVerified && p.uidStats===u.uid;
+    const casaPermiso=casaSupervisor || (casaIdentidad && p.puedeVerVuelveACasa===true);
+    const casaEditar=casaSupervisor || (casaIdentidad && p.puedeVerVuelveACasa===true && p.puedeEditarVuelveACasa===true);
+    if(menuUsuarios && casaPermiso){
+      const b=document.createElement("button");
+      b.id="rdCasa";b.type="button";
+      b.className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left font-semibold text-blue-100 hover:bg-white/10";
+      b.textContent="🏠 Vuelve a Casa";
+      b.onclick=async()=>{
+        if(window.innerWidth<1024)cerrarMenu();
+        if(b.hasAttribute("aria-current"))return;
+        document.querySelectorAll(".opcion-menu").forEach(el=>{
+          el.classList.remove("bg-white/15");el.classList.add("text-blue-100");
+        });
+        document.getElementById("rdDigital")?.removeAttribute("aria-current");
+        b.setAttribute("aria-current","page");
+        contenidoModulo.parentElement.classList.add("rd-ancho");
+        const panel=document.createElement("div");
+        panel.textContent="Cargando campaña…";
+        contenidoModulo.replaceChildren(panel);
+        window.scrollTo(0,0);
+        try {
+          const {renderVuelveACasa}=await import("./modulos/vuelve-a-casa.js?v=20270101");
+          if(panel.isConnected && auth.currentUser?.uid===u.uid)await renderVuelveACasa(panel,auth,db,casaEditar);
+        } catch(error) {
+          if(panel.isConnected)panel.textContent="No se pudo abrir Vuelve a Casa. Verificá la conexión y los permisos.";
+          console.error("Vuelve a Casa",error.code||error.name);
+        }
       };
       menuUsuarios.before(b);
     }
