@@ -1,0 +1,200 @@
+// RED STATS · Vuelve a Casa 2027 · Iglesia La RED
+import { collection, doc, getDocsFromServer, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+const REG="vuelveACasa2027", SEG="vuelveACasa2027Seguimiento";
+const EST={
+  solicitada:"Solicitada", preparada:"Preparada", entregada_servidor:"En manos del servidor",
+  entregada_invitado:"Entregada a la persona", regreso:"Regreso confirmado", anulada:"Anulada / duplicada"
+};
+const avancados=new Set(["preparada","entregada_servidor","entregada_invitado","regreso"]);
+const enManos=new Set(["entregada_servidor","entregada_invitado","regreso"]);
+const entregadas=new Set(["entregada_invitado","regreso"]);
+const normal=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+const fecha=v=>v?.toDate? v.toDate():null;
+const fmt=v=>v?new Intl.DateTimeFormat("es-SV",{dateStyle:"short",timeStyle:"short",timeZone:"America/El_Salvador"}).format(v):"Sin fecha";
+const num=v=>v.toLocaleString("es-SV");
+function el(tag,cls="",text=""){
+  const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;
+}
+function add(parent,...nodes){parent.append(...nodes);return parent;}
+function boton(label,cls=""){const b=el("button","vc-btn "+cls,label);b.type="button";return b;}
+function option(value,label){const o=el("option","",label);o.value=value;return o;}
+function csvCell(v){
+  let s=String(v??"");if(/^[\s\uFEFF]*[=+\-@\t\r\n]/.test(s))s="'"+s;
+  return '"'+s.replace(/"/g,'""')+'"';
+}
+function downloadCsv(rows){
+  const head=["Fecha (El Salvador)","Servidor que invita","Persona invitada","Estado","Posible repetición"];
+  const data=[head,...rows.map(r=>[fmt(r.fecha),r.servidor,r.invitado,EST[r.estado],r.repetida?"Revisar":""])].map(row=>row.map(csvCell).join(",")).join("\r\n");
+  const url=URL.createObjectURL(new Blob(["\uFEFF",data],{type:"text/csv;charset=utf-8"}));
+  const a=document.createElement("a");a.href=url;a.download="Vuelve_a_Casa_2027.csv";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function counts(rows){
+  const active=rows.filter(r=>r.estado!=="anulada");
+  return {recibidas:rows.length,activas:active.length,preparadas:active.filter(r=>avancados.has(r.estado)).length,
+    manos:active.filter(r=>enManos.has(r.estado)).length,entregadas:active.filter(r=>entregadas.has(r.estado)).length,
+    regreso:active.filter(r=>r.estado==="regreso").length,pendientes:active.filter(r=>!entregadas.has(r.estado)).length,
+    anuladas:rows.length-active.length,servidores:new Set(active.map(r=>normal(r.servidor))).size};
+}
+function marcarDuplicadas(rows){
+  const nombres=new Map();
+  rows.filter(r=>r.estado!=="anulada").forEach(r=>{const k=normal(r.invitado);if(k)nombres.set(k,(nombres.get(k)||0)+1);});
+  rows.forEach(r=>r.repetida=r.estado!=="anulada"&&(nombres.get(normal(r.invitado))||0)>1);
+}
+function resumen(rows){
+  const t=counts(rows);
+  return ["IGLESIA LA RED · VUELVE A CASA 2027","DONDE TODOS CABEMOS","",
+    "Solicitudes recibidas: "+num(t.recibidas),"Vigentes: "+num(t.activas),"Preparadas o avanzadas: "+num(t.preparadas),
+    "En manos del servidor o entregadas: "+num(t.manos),"Entregadas a la persona: "+num(t.entregadas),
+    "Pendientes de entrega final: "+num(t.pendientes),"Regresos confirmados: "+num(t.regreso),
+    "Anuladas/duplicadas: "+num(t.anuladas),"Servidores por nombre: "+num(t.servidores),
+    "", "Cifras por solicitud registrada; los estados avanzados son acumulativos. HAGEO 2:9"].join("\n");
+}
+function printResumen(rows){
+  const w=window.open("","_blank","width=740,height=900");
+  if(!w)throw new Error("Ventana de impresión bloqueada");
+  w.opener=null;
+  const d=w.document;d.title="Vuelve a Casa 2027 · Resumen";
+  const sty=d.createElement("style");
+  sty.textContent="body{font:16px Arial;color:#17284f;margin:32px}h1{margin:0 0 14px}header{background:#182951;color:#fff;padding:26px;border-bottom:5px solid #20bcc5;border-radius:12px}pre{white-space:pre-wrap;line-height:1.8;font:inherit}footer{margin-top:24px;border-top:1px solid #cfdbe5;padding-top:12px}@media print{body{margin:12mm}header{print-color-adjust:exact;-webkit-print-color-adjust:exact}}";
+  d.head.append(sty);
+  const h=d.createElement("header"), title=d.createElement("h1"), subtitle=d.createElement("div");
+  title.textContent="Vuelve a Casa 2027";subtitle.textContent="Iglesia La RED · Resumen de campaña";h.append(title,subtitle);
+  const p=d.createElement("pre");p.textContent=resumen(rows);
+  const ft=d.createElement("footer");ft.textContent="Corte de consulta: "+fmt(new Date())+" · Sin nombres ni datos de contacto.";
+  d.body.append(h,p,ft);w.focus();w.print();
+}
+export async function renderVuelveACasa(panel,auth,db,puedeEditar){
+  const uid=auth.currentUser?.uid;if(!uid)return;
+  const shadow=panel.attachShadow({mode:"open"});
+  const style=el("style");
+  style.textContent=`
+    :host{display:block;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#182b51}
+    *{box-sizing:border-box}button,input,select{font:inherit}button{cursor:pointer}button:disabled{cursor:wait;opacity:.6}
+    .vc{display:grid;gap:16px;padding:4px 0 22px}.vc-header{background:linear-gradient(112deg,#17264d,#224c8a 65%,#128398);color:white;border-radius:19px;padding:24px 28px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+    .vc-header h1{font-size:clamp(25px,3vw,40px);line-height:1.15;margin:4px 0 8px;font-weight:850;letter-spacing:-.035em}.vc-eyebrow{font-size:11px;letter-spacing:.13em;font-weight:750;color:#a4edf2}.vc-sub{margin:0;font-size:14px;color:#e4f4f9}
+    .vc-badge{padding:8px 12px;background:#ffffff20;border:1px solid #ffffff45;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap}
+    .vc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+    .vc-stat,.vc-box{background:white;border:1px solid #e0e7ef;border-radius:15px;padding:18px;box-shadow:0 2px 6px #142b4f08}
+    .vc-stat span{display:block;font-size:12px;color:#586b83;font-weight:650}.vc-stat strong{display:block;font-size:32px;margin-top:5px;letter-spacing:-1px}.vc-stat small{font-size:11px;color:#64748b}.vc-stat.accent{border-top:3px solid #18a6b5}
+    .vc-box h2{font-size:18px;margin:0 0 8px}.vc-progress{height:12px;background:#dce8ef;border-radius:10px;overflow:hidden;margin:12px 0}.vc-progress i{display:block;height:100%;background:linear-gradient(90deg,#0d5c9d,#19b3b4);border-radius:10px}
+    .vc-toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:9px;margin:12px 0}.vc-field{display:grid;gap:5px;flex:1;min-width:150px;color:#5c6c82;font-size:12px;font-weight:650}.vc-field input,.vc-field select,.vc-status{padding:9px 10px;border:1px solid #d5e0e8;border-radius:8px;background:white;color:#1c3158;min-width:0}
+    .vc-btn{font-size:13px;font-weight:650;border:1px solid #d5e0e8;color:#203b68;background:white;border-radius:8px;padding:10px 13px}.vc-btn:hover{background:#eaf5fa}.vc-primary{background:#1d3b74;color:white;border-color:#1d3b74}.vc-primary:hover{background:#274f92}.vc-muted{font-size:12px;color:#64748b;margin:5px 0}.vc-msg{font-size:13px;padding:10px 12px;border-radius:10px;background:#e6f5f6;color:#14616a}.vc-error{background:#fff0f0;color:#a33232}
+    .vc-tablewrap{overflow:auto;max-width:100%}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}th{background:#eef4f9;color:#345172;font-size:11px;text-transform:uppercase;letter-spacing:.03em;padding:11px;white-space:nowrap}td{border-bottom:1px solid #e7edf2;padding:11px;vertical-align:middle;overflow-wrap:anywhere}td:first-child{white-space:nowrap}.vc-person{font-weight:700}.vc-tag{font-size:10px;color:#8a5808;background:#fff1cc;border-radius:8px;padding:4px 7px;display:inline-block;margin-top:4px}.vc-pill{border-radius:7px;display:inline-block;padding:5px 8px;font-weight:650;font-size:11px;background:#e8eff9;color:#234978}.vc-pill.done{background:#dcf6e9;color:#18603d}.vc-pill.off{background:#f1f2f5;color:#666}.vc-footer{color:#6b7f96;text-align:center;font-size:11px}.vc-pages{display:flex;gap:9px;align-items:center;justify-content:flex-end;margin-top:12px}.vc-pages span{font-size:12px;color:#64748b}
+    .vc-rank{display:grid;gap:8px;margin-top:10px}.vc-rank div{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e8eef4;padding:7px 0;font-size:13px}.vc-rank span{font-weight:650}.vc-rank b{color:#0e7490}
+    @media(max-width:680px){.vc-header{padding:19px}.vc-box{padding:14px}.vc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.vc-stat{padding:13px}.vc-stat strong{font-size:26px}.vc-toolbar>*{flex:1}.vc-tablewrap table{min-width:640px}}
+  `;
+  const root=el("section","vc");shadow.append(style,root);
+  const header=el("header","vc-header"), intro=el("div");
+  add(intro,el("div","vc-eyebrow","IGLESIA LA RED · DONDE TODOS CABEMOS"),el("h1","","Vuelve a Casa 2027"),el("p","vc-sub","Control de invitaciones físicas y seguimiento."));
+  add(header,intro,el("div","vc-badge",puedeEditar?"Gestión autorizada":"Solo consulta"));
+  const msg=el("div","vc-msg","Consultando registros en Firestore…");msg.setAttribute("role","status");msg.setAttribute("aria-live","polite");
+  const kpis=el("div","vc-grid"), progress=el("section","vc-box"), ranking=el("section","vc-box"), records=el("section","vc-box");
+  const statusBox=el("div","vc-toolbar");
+  const buscar=el("input");buscar.placeholder="Nombre del servidor o invitado";buscar.type="search";
+  const filtro=el("select");filtro.append(option("","Todos los estados"),...Object.entries(EST).map(([k,v])=>option(k,v)));
+  const duplicados=el("select");duplicados.append(option("","Todos los registros"),option("si","Posibles repetidos"));
+  const label=(txt,node)=>add(el("label","vc-field"),el("span","",txt),node);
+  const refrescar=boton("Actualizar","vc-primary"), exportar=boton("Excel / CSV"), copiar=boton("Copiar resumen"), imprimir=boton("Imprimir / PDF");
+  const contacto=el("input");contacto.type="checkbox";const contactLabel=el("label","vc-muted");add(contactLabel,contacto,document.createTextNode(" Mostrar contacto"));
+  add(statusBox,label("Buscar",buscar),label("Estado",filtro),label("Revisión",duplicados),refrescar,exportar,copiar,imprimir);
+  const result=el("p","vc-muted"), tablewrap=el("div","vc-tablewrap"), pages=el("div","vc-pages");
+  const prev=boton("Anterior"), next=boton("Siguiente"), pageLabel=el("span");add(pages,prev,pageLabel,next);
+  add(records,el("h2","","Registro de invitaciones"),statusBox,contactLabel,result,tablewrap,pages);
+  add(root,header,msg,kpis,progress,ranking,records,el("footer","vc-footer","VUELVE A CASA · HAGEO 2:9"));
+  let rows=[],ready=false,busy=false,page=0;const size=20;
+  function mensaje(v,bad=false){msg.textContent=v;msg.className="vc-msg"+(bad?" vc-error":"");}
+  function live(){return panel.isConnected&&auth.currentUser?.uid===uid;}
+  function filtered(){const q=normal(buscar.value);return rows.filter(r=>(!filtro.value||r.estado===filtro.value)&&(!duplicados.value||r.repetida)&&(!q||normal(r.servidor+" "+r.invitado).includes(q)));}
+  function controls(){[exportar,copiar,imprimir,buscar,filtro,duplicados,contacto,prev,next].forEach(x=>x.disabled=!ready||busy);refrescar.disabled=busy;}
+  function renderStats(){
+    const t=counts(rows);kpis.replaceChildren();
+    for(const [name,value,detail,accent] of [
+      ["Solicitudes recibidas",t.recibidas,"Incluye registros anulados",false],
+      ["Invitaciones vigentes",t.activas,"Excluye anuladas",false],
+      ["Preparadas",t.preparadas,"Incluye etapas posteriores",false],
+      ["En manos del servidor",t.manos,"Incluye entregas finales",false],
+      ["Entregadas a la persona",t.entregadas,"Incluye regresos",true],
+      ["Pendientes de entrega",t.pendientes,"Solicitudes vigentes",false],
+      ["Regresos confirmados",t.regreso,"Solo confirmación manual",true]
+    ]){
+      const c=el("article","vc-stat"+(accent?" accent":""));add(c,el("span","",name),el("strong","",num(value)),el("small","",detail));kpis.append(c);
+    }
+    const pct=t.activas?Math.round(t.entregadas/t.activas*100):null;
+    const bar=el("div","vc-progress"),fill=el("i");fill.style.width=(pct??0)+"%";bar.append(fill);
+    progress.replaceChildren(el("h2","","Avance de entrega"),el("p","vc-muted",pct===null?"Sin solicitudes vigentes":num(t.entregadas)+" de "+num(t.activas)+" invitaciones vigentes entregadas ("+pct+" %)"),bar,
+      el("p","vc-muted",num(t.anuladas)+" anuladas · "+num(rows.filter(r=>r.repetida).length)+" registros con nombre de invitado repetido (revisar, no se eliminan automáticamente)."));
+    const por=new Map();
+    for(const r of rows.filter(r=>r.estado!=="anulada")){
+      const key=normal(r.servidor);const v=por.get(key)||{nombre:r.servidor,n:0,ent:0};v.n++;if(entregadas.has(r.estado))v.ent++;por.set(key,v);
+    }
+    const ranked=[...por.values()].sort((a,b)=>b.n-a.n||a.nombre.localeCompare(b.nombre,"es"));
+    const list=el("div","vc-rank");
+    ranked.slice(0,10).forEach(v=>list.append(add(el("div"),el("span","",v.nombre),el("b","",num(v.ent)+" entregadas / "+num(v.n)+" vigentes"))));
+    ranking.replaceChildren(el("h2","","Invitaciones por servidor"),el("p","vc-muted",num(ranked.length)+" servidores agrupados por nombre escrito. Se muestran hasta 10; no equivale a identidad verificada."),list);
+  }
+  function renderTable(){
+    if(!ready)return;
+    const all=filtered();page=Math.min(page,Math.max(0,Math.ceil(all.length/size)-1));
+    result.textContent=num(all.length)+" registros · "+num(rows.length)+" en total. La búsqueda no altera los indicadores generales.";
+    const table=el("table"),thead=el("thead"),tr=el("tr");
+    ["Fecha","Servidor que invita","Persona invitada",...(contacto.checked?["Contacto"]:[]),"Estado",...(puedeEditar?["Seguimiento"]:[])].forEach(x=>tr.append(el("th","",x)));
+    thead.append(tr);table.append(thead);const body=el("tbody");
+    for(const r of all.slice(page*size,(page+1)*size)){
+      const row=el("tr");add(row,el("td","",fmt(r.fecha)),el("td","",r.servidor));
+      const person=el("td");person.append(el("div","vc-person",r.invitado));if(r.repetida)person.append(el("span","vc-tag","Posible repetición"));row.append(person);
+      if(contacto.checked)row.append(el("td","",r.contacto||"No proporcionado"));
+      const cell=el("td");cell.append(el("span","vc-pill "+(entregadas.has(r.estado)?"done":r.estado==="anulada"?"off":""),EST[r.estado]));
+      if(r.actualizado)cell.append(el("div","vc-muted",fmt(r.actualizado)));row.append(cell);
+      if(puedeEditar){
+        const change=el("td"), select=el("select","vc-status");select.setAttribute("aria-label","Estado de "+r.invitado);
+        select.append(...Object.entries(EST).map(([k,v])=>option(k,v)));select.value=r.estado;
+        const save=boton("Guardar","vc-primary");save.style.marginLeft="5px";save.disabled=busy;
+        save.onclick=async()=>{
+          const estado=select.value;if(estado===r.estado)return;
+          if(estado==="anulada"&&!confirm("¿Anular esta solicitud? Se conservará el registro original."))return;
+          if(estado==="regreso"&&!confirm("¿Confirmás que la persona regresó a la iglesia?"))return;
+          if(!live()||busy)return;
+          busy=true;controls();save.disabled=true;
+          try{
+            await runTransaction(db,async tx=>{
+              const ref=doc(db,SEG,r.id),snap=await tx.get(ref),data=snap.exists()?snap.data():null;
+              const revision=data?.revision??0;
+              if(revision!==r.revision)throw Error("revision");
+              tx.set(ref,{estado,actualizadoPor:uid,actualizadoEn:serverTimestamp(),revision:revision+1});
+            });
+            if(live())await load("Seguimiento guardado.");
+          }catch(e){if(live()){mensaje(e.message==="revision"?"Otro usuario cambió este registro. Actualizá antes de guardar.":"No se pudo guardar el seguimiento. Revisá tu conexión o permiso.",true);}}
+          finally{busy=false;if(live()){controls();renderTable();}}
+        };add(change,select,save);row.append(change);
+      }
+      body.append(row);
+    }
+    if(!all.length){const r=el("tr"),td=el("td","","No hay registros que coincidan.");td.colSpan=puedeEditar?6:5;r.append(td);body.append(r);}
+    table.append(body);tablewrap.replaceChildren(table);
+    pageLabel.textContent="Página "+(page+1)+" de "+Math.max(1,Math.ceil(all.length/size));prev.disabled=busy||page===0;next.disabled=busy||(page+1)*size>=all.length;
+  }
+  async function load(ok=""){
+    if(!live())return;busy=true;controls();mensaje("Actualizando desde Firestore…");
+    try{
+      const [base,seguimiento]=await Promise.all([getDocsFromServer(collection(db,REG)),getDocsFromServer(collection(db,SEG))]);
+      if(!live())return;
+      const map=new Map(seguimiento.docs.map(d=>[d.id,d.data()]));
+      rows=base.docs.map(d=>{const v=d.data(),s=map.get(d.id);
+        return {id:d.id,servidor:v.servidor,invitado:v.invitado,contacto:v.contacto,fecha:fecha(v.fechaRegistro),
+          estado:s?.estado||"solicitada",revision:s?.revision||0,actualizado:fecha(s?.actualizadoEn)};
+      });
+      if(rows.some(r=>!r.servidor||!r.invitado||!r.fecha||!Object.hasOwn(EST,r.estado)))throw Error("Datos no válidos");
+      rows.sort((a,b)=>b.fecha-a.fecha||a.id.localeCompare(b.id));marcarDuplicadas(rows);ready=true;
+      mensaje((ok?ok+" ":"")+(rows.length?"Consulta Firestore: "+fmt(new Date())+". Verificá las ejecuciones de Forms para confirmar la sincronización completa.":"No hay solicitudes sincronizadas en Firestore. Verificá el puente de Google Forms antes de interpretar este resultado."));
+      renderStats();
+    }catch(e){if(live()){ready=false;rows=[];kpis.replaceChildren();progress.replaceChildren();ranking.replaceChildren();tablewrap.replaceChildren();result.textContent="Datos no verificados.";mensaje("No se pudieron verificar los registros. Verificá permisos, sincronización y conexión.",true);}}
+    finally{busy=false;if(live()){controls();renderTable();}}
+  }
+  for(const e of [buscar,filtro,duplicados,contacto])e.addEventListener(e===buscar?"input":"change",()=>{page=0;renderTable()});
+  prev.onclick=()=>{page--;renderTable()};next.onclick=()=>{page++;renderTable()};
+  refrescar.onclick=()=>load();
+  exportar.onclick=()=>{if(ready&&live())downloadCsv(filtered());};
+  copiar.onclick=async()=>{if(!ready||!live())return;try{await navigator.clipboard.writeText(resumen(rows));mensaje("Resumen sin datos personales copiado.");}catch{mensaje("No se pudo copiar. Usá Imprimir / PDF.",true);}};
+  imprimir.onclick=()=>{if(ready&&live())try{printResumen(rows);}catch{mensaje("Habilitá las ventanas emergentes para imprimir.",true);}};
+  controls();await load();
+}
