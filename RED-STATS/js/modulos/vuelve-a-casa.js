@@ -22,11 +22,20 @@ function csvCell(v){
   let s=String(v??"");if(/^[\s\uFEFF]*[=+\-@\t\r\n]/.test(s))s="'"+s;
   return '"'+s.replace(/"/g,'""')+'"';
 }
-function downloadCsv(rows){
-  const head=["Fecha (El Salvador)","Servidor que invita","Persona invitada","Estado","Posible repetición"];
-  const data=[head,...rows.map(r=>[fmt(r.fecha),r.servidor,r.invitado,EST[r.estado],r.repetida?"Revisar":""])].map(row=>row.map(csvCell).join(",")).join("\r\n");
+function downloadRows(filename,head,rows){
+  const data=[head,...rows].map(row=>row.map(csvCell).join(",")).join("\r\n");
   const url=URL.createObjectURL(new Blob(["\uFEFF",data],{type:"text/csv;charset=utf-8"}));
-  const a=document.createElement("a");a.href=url;a.download="Vuelve_a_Casa_2027.csv";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const a=document.createElement("a");a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function downloadCsv(rows){
+  downloadRows("Vuelve_a_Casa_2027.csv",["Fecha (El Salvador)","Servidor que invita","Persona invitada","Estado","Solicitudes vigentes al mismo nombre","Servidores distintos por nombre","Observación"],
+    rows.map(r=>[fmt(r.fecha),r.servidor,r.invitado,EST[r.estado],r.grupoN??0,r.grupoServidores??0,
+      [r.multi?"Varios servidores":"",r.repetida?"Revisar mismo servidor":"",r.contactosDistintos?"Verificar identidad":""].filter(Boolean).join(" · ")]));
+}
+function downloadGrupos(grupos){
+  downloadRows("Vuelve_a_Casa_2027_por_invitado.csv",["Nombre invitado","Solicitudes vigentes","Servidores por nombre","Quiénes invitan (solicitudes)","Revisión"],
+    grupos.map(g=>[g.nombre,g.n,g.servidores.size,[...g.servidores.values()].map(v=>v.nombre+" ("+v.n+")").join("; "),
+      [g.repetida?"Revisar mismo servidor":"",g.contactos.size>1?"Verificar identidad":""].filter(Boolean).join(" · ")]));
 }
 function counts(rows){
   const active=rows.filter(r=>r.estado!=="anulada");
@@ -35,15 +44,41 @@ function counts(rows){
     regreso:active.filter(r=>r.estado==="regreso").length,pendientes:active.filter(r=>!entregadas.has(r.estado)).length,
     anuladas:rows.length-active.length,servidores:new Set(active.map(r=>normal(r.servidor))).size};
 }
+// Cada solicitud se conserva. La agrupación por texto no identifica personas de forma inequívoca.
+const claveNombre=(v,id)=>normal(v)||"sin-nombre:"+id;
+function agruparInvitados(rows){
+  const grupos=new Map();
+  for(const r of rows){
+    if(r.estado==="anulada")continue;
+    const k=claveNombre(r.invitado,r.id), sk=claveNombre(r.servidor,r.id);
+    let g=grupos.get(k);
+    if(!g){g={key:k,nombre:r.invitado,n:0,servidores:new Map(),contactos:new Set(),repetida:false};grupos.set(k,g);}
+    const v=g.servidores.get(sk)||{nombre:r.servidor,n:0};
+    g.n++;v.n++;g.servidores.set(sk,v);
+    if(v.n>1)g.repetida=true;
+    const contacto=String(r.contacto||"").trim().toLowerCase().replace(/\s+/g,"");
+    if(contacto)g.contactos.add(contacto);
+  }
+  return [...grupos.values()].sort((a,b)=>b.servidores.size-a.servidores.size||b.n-a.n||a.nombre.localeCompare(b.nombre,"es"));
+}
 function marcarDuplicadas(rows){
-  const nombres=new Map();
-  rows.filter(r=>r.estado!=="anulada").forEach(r=>{const k=normal(r.invitado);if(k)nombres.set(k,(nombres.get(k)||0)+1);});
-  rows.forEach(r=>r.repetida=r.estado!=="anulada"&&(nombres.get(normal(r.invitado))||0)>1);
+  const grupos=agruparInvitados(rows), mapa=new Map(grupos.map(g=>[g.key,g]));
+  for(const r of rows){
+    const g=r.estado==="anulada"?null:mapa.get(claveNombre(r.invitado,r.id));
+    r.grupoN=g?.n??0;r.grupoServidores=g?.servidores.size??0;
+    r.multi=r.grupoServidores>1;
+    r.repetida=(g?.servidores.get(claveNombre(r.servidor,r.id))?.n??0)>1;
+    r.contactosDistintos=(g?.contactos.size??0)>1;
+  }
+  return grupos;
 }
 function resumen(rows){
-  const t=counts(rows);
+  const t=counts(rows),g=agruparInvitados(rows);
   return ["IGLESIA LA RED · VUELVE A CASA 2027","DONDE TODOS CABEMOS","",
-    "Solicitudes recibidas: "+num(t.recibidas),"Vigentes: "+num(t.activas),"Preparadas o avanzadas: "+num(t.preparadas),
+    "Solicitudes recibidas: "+num(t.recibidas),"Vigentes: "+num(t.activas),
+    "Nombres distintos de invitados (aprox.): "+num(g.length),
+    "Nombres invitados por varios servidores: "+num(g.filter(x=>x.servidores.size>1).length),
+    "Preparadas o avanzadas: "+num(t.preparadas),
     "En manos del servidor o entregadas: "+num(t.manos),"Entregadas a la persona: "+num(t.entregadas),
     "Pendientes de entrega final: "+num(t.pendientes),"Regresos confirmados: "+num(t.regreso),
     "Anuladas/duplicadas: "+num(t.anuladas),"Servidores por nombre: "+num(t.servidores),
@@ -80,6 +115,7 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
     .vc-toolbar{display:flex;flex-wrap:wrap;align-items:end;gap:9px;margin:12px 0}.vc-field{display:grid;gap:5px;flex:1;min-width:150px;color:#5c6c82;font-size:12px;font-weight:650}.vc-field input,.vc-field select,.vc-status{padding:9px 10px;border:1px solid #d5e0e8;border-radius:8px;background:white;color:#1c3158;min-width:0}
     .vc-btn{font-size:13px;font-weight:650;border:1px solid #d5e0e8;color:#203b68;background:white;border-radius:8px;padding:10px 13px}.vc-btn:hover{background:#eaf5fa}.vc-primary{background:#1d3b74;color:white;border-color:#1d3b74}.vc-primary:hover{background:#274f92}.vc-muted{font-size:12px;color:#64748b;margin:5px 0}.vc-msg{font-size:13px;padding:10px 12px;border-radius:10px;background:#e6f5f6;color:#14616a}.vc-error{background:#fff0f0;color:#a33232}
     .vc-tablewrap{overflow:auto;max-width:100%}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}th{background:#eef4f9;color:#345172;font-size:11px;text-transform:uppercase;letter-spacing:.03em;padding:11px;white-space:nowrap}td{border-bottom:1px solid #e7edf2;padding:11px;vertical-align:middle;overflow-wrap:anywhere}td:first-child{white-space:nowrap}.vc-person{font-weight:700}.vc-tag{font-size:10px;color:#8a5808;background:#fff1cc;border-radius:8px;padding:4px 7px;display:inline-block;margin-top:4px}.vc-pill{border-radius:7px;display:inline-block;padding:5px 8px;font-weight:650;font-size:11px;background:#e8eff9;color:#234978}.vc-pill.done{background:#dcf6e9;color:#18603d}.vc-pill.off{background:#f1f2f5;color:#666}.vc-footer{color:#6b7f96;text-align:center;font-size:11px}.vc-pages{display:flex;gap:9px;align-items:center;justify-content:flex-end;margin-top:12px}.vc-pages span{font-size:12px;color:#64748b}
+    .vc-multi{background:#e1f7ef;color:#146348;border-radius:7px;font-size:11px;font-weight:700;padding:5px 8px;display:inline-block;margin:4px 4px 0 0}.vc-group-n{font-size:17px;font-weight:800;color:#164b79}.vc-group-list{margin:0;padding-left:19px;line-height:1.6}.vc-group-list li{padding:2px 0}.vc-group-note{max-width:620px;white-space:normal}
     .vc-rank{display:grid;gap:8px;margin-top:10px}.vc-rank div{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e8eef4;padding:7px 0;font-size:13px}.vc-rank span{font-weight:650}.vc-rank b{color:#0e7490}
     @media(max-width:680px){.vc-header{padding:19px}.vc-box{padding:14px}.vc-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.vc-stat{padding:13px}.vc-stat strong{font-size:26px}.vc-toolbar>*{flex:1}.vc-tablewrap table{min-width:640px}}
   `;
@@ -88,11 +124,11 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
   add(intro,el("div","vc-eyebrow","IGLESIA LA RED · DONDE TODOS CABEMOS"),el("h1","","Vuelve a Casa 2027"),el("p","vc-sub","Control de invitaciones físicas y seguimiento."));
   add(header,intro,el("div","vc-badge",puedeEditar?"Gestión autorizada":"Solo consulta"));
   const msg=el("div","vc-msg","Consultando registros en Firestore…");msg.setAttribute("role","status");msg.setAttribute("aria-live","polite");
-  const kpis=el("div","vc-grid"), progress=el("section","vc-box"), ranking=el("section","vc-box"), records=el("section","vc-box");
+  const kpis=el("div","vc-grid"), progress=el("section","vc-box"), ranking=el("section","vc-box"), grupoPanel=el("section","vc-box"), records=el("section","vc-box");
   const statusBox=el("div","vc-toolbar");
   const buscar=el("input");buscar.placeholder="Nombre del servidor o invitado";buscar.type="search";
   const filtro=el("select");filtro.append(option("","Todos los estados"),...Object.entries(EST).map(([k,v])=>option(k,v)));
-  const duplicados=el("select");duplicados.append(option("","Todos los registros"),option("si","Posibles repetidos"));
+  const duplicados=el("select");duplicados.append(option("","Todos los registros"),option("multi","Varios servidores"),option("si","Revisar mismo servidor"),option("contacto","Verificar identidad"));
   const label=(txt,node)=>add(el("label","vc-field"),el("span","",txt),node);
   const refrescar=boton("Actualizar","vc-primary"), exportar=boton("Excel / CSV"), copiar=boton("Copiar resumen"), imprimir=boton("Imprimir / PDF");
   const contacto=el("input");contacto.type="checkbox";const contactLabel=el("label","vc-muted");add(contactLabel,contacto,document.createTextNode(" Mostrar contacto"));
@@ -100,17 +136,26 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
   const result=el("p","vc-muted"), tablewrap=el("div","vc-tablewrap"), pages=el("div","vc-pages");
   const prev=boton("Anterior"), next=boton("Siguiente"), pageLabel=el("span");add(pages,prev,pageLabel,next);
   add(records,el("h2","","Registro de invitaciones"),statusBox,contactLabel,result,tablewrap,pages);
-  add(root,header,msg,kpis,progress,ranking,records,el("footer","vc-footer","VUELVE A CASA · HAGEO 2:9"));
-  let rows=[],ready=false,busy=false,page=0;const size=20;
+  const buscarGrupo=el("input");buscarGrupo.type="search";buscarGrupo.placeholder="Buscar invitado o servidor";
+  const filtroGrupo=el("select");filtroGrupo.append(option("","Todos los invitados"),option("multi","Varios servidores"),option("repetida","Revisar mismo servidor"),option("contacto","Verificar identidad"));
+  const exportarGrupo=boton("Exportar por invitado / CSV"), grupoResult=el("p","vc-muted"), grupoWrap=el("div","vc-tablewrap");
+  const grupoPrev=boton("Anterior"),grupoNext=boton("Siguiente"),grupoLabel=el("span");
+  add(grupoPanel,el("h2","","Invitaciones por persona invitada"),el("p","vc-muted","Cada servidor cuenta. Los nombres coincidentes se agrupan para consultar quiénes invitaron, sin fusionar ni eliminar solicitudes. Los posibles homónimos o alias requieren verificación."),
+    add(el("div","vc-toolbar"),label("Buscar",buscarGrupo),label("Mostrar",filtroGrupo),exportarGrupo),
+    grupoResult,grupoWrap,add(el("div","vc-pages"),grupoPrev,grupoLabel,grupoNext));
+  add(root,header,msg,kpis,progress,grupoPanel,ranking,records,el("footer","vc-footer","VUELVE A CASA · HAGEO 2:9"));
+  let rows=[],grupos=[],ready=false,busy=false,page=0,grupoPage=0;const size=20;
   function mensaje(v,bad=false){msg.textContent=v;msg.className="vc-msg"+(bad?" vc-error":"");}
   function live(){return panel.isConnected&&auth.currentUser?.uid===uid;}
-  function filtered(){const q=normal(buscar.value);return rows.filter(r=>(!filtro.value||r.estado===filtro.value)&&(!duplicados.value||r.repetida)&&(!q||normal(r.servidor+" "+r.invitado).includes(q)));}
-  function controls(){[exportar,copiar,imprimir,buscar,filtro,duplicados,contacto,prev,next].forEach(x=>x.disabled=!ready||busy);refrescar.disabled=busy;}
+  function filtered(){const q=normal(buscar.value);return rows.filter(r=>(!filtro.value||r.estado===filtro.value)&&(!duplicados.value||(duplicados.value==="multi"&&r.multi)||(duplicados.value==="si"&&r.repetida)||(duplicados.value==="contacto"&&r.contactosDistintos))&&(!q||normal(r.servidor+" "+r.invitado).includes(q)));}
+  function controls(){[exportar,copiar,imprimir,buscar,filtro,duplicados,contacto,prev,next,buscarGrupo,filtroGrupo,exportarGrupo,grupoPrev,grupoNext].forEach(x=>x.disabled=!ready||busy);refrescar.disabled=busy;}
   function renderStats(){
     const t=counts(rows);kpis.replaceChildren();
     for(const [name,value,detail,accent] of [
       ["Solicitudes recibidas",t.recibidas,"Incluye registros anulados",false],
       ["Invitaciones vigentes",t.activas,"Excluye anuladas",false],
+      ["Nombres de invitados",grupos.length,"Agrupación por nombre, aproximada",true],
+      ["Invitados por varios servidores",grupos.filter(g=>g.servidores.size>1).length,"Por nombres escritos distintos",true],
       ["Preparadas",t.preparadas,"Incluye etapas posteriores",false],
       ["En manos del servidor",t.manos,"Incluye entregas finales",false],
       ["Entregadas a la persona",t.entregadas,"Incluye regresos",true],
@@ -122,7 +167,7 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
     const pct=t.activas?Math.round(t.entregadas/t.activas*100):null;
     const bar=el("div","vc-progress"),fill=el("i");fill.style.width=(pct??0)+"%";bar.append(fill);
     progress.replaceChildren(el("h2","","Avance de entrega"),el("p","vc-muted",pct===null?"Sin solicitudes vigentes":num(t.entregadas)+" de "+num(t.activas)+" invitaciones vigentes entregadas ("+pct+" %)"),bar,
-      el("p","vc-muted",num(t.anuladas)+" anuladas · "+num(rows.filter(r=>r.repetida).length)+" registros con nombre de invitado repetido (revisar, no se eliminan automáticamente)."));
+      el("p","vc-muted",num(t.anuladas)+" anuladas · "+num(rows.filter(r=>r.repetida).length)+" solicitudes repetidas del mismo servidor (solo revisar; no se eliminan automáticamente)."));
     const por=new Map();
     for(const r of rows.filter(r=>r.estado!=="anulada")){
       const key=normal(r.servidor);const v=por.get(key)||{nombre:r.servidor,n:0,ent:0};v.n++;if(entregadas.has(r.estado))v.ent++;por.set(key,v);
@@ -131,6 +176,31 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
     const list=el("div","vc-rank");
     ranked.slice(0,10).forEach(v=>list.append(add(el("div"),el("span","",v.nombre),el("b","",num(v.ent)+" entregadas / "+num(v.n)+" vigentes"))));
     ranking.replaceChildren(el("h2","","Invitaciones por servidor"),el("p","vc-muted",num(ranked.length)+" servidores agrupados por nombre escrito. Se muestran hasta 10; no equivale a identidad verificada."),list);
+  }
+  function gruposFiltrados(){
+    const q=normal(buscarGrupo.value),f=filtroGrupo.value;
+    return grupos.filter(g=>(!f||(f==="multi"&&g.servidores.size>1)||(f==="repetida"&&g.repetida)||(f==="contacto"&&g.contactos.size>1))
+      &&(!q||normal(g.nombre).includes(q)||[...g.servidores.values()].some(v=>normal(v.nombre).includes(q))));
+  }
+  function renderGrupos(){
+    if(!ready)return;
+    const all=gruposFiltrados();grupoPage=Math.min(grupoPage,Math.max(0,Math.ceil(all.length/size)-1));
+    grupoResult.textContent=num(all.length)+" nombres de invitados · "+num(all.reduce((n,g)=>n+g.n,0))+" solicitudes vigentes.";
+    const table=el("table"),head=el("thead"),h=el("tr"),body=el("tbody");
+    ["Persona invitada","Solicitudes","Servidores distintos","Quiénes invitaron"].forEach(x=>h.append(el("th","",x)));head.append(h);
+    for(const g of all.slice(grupoPage*size,(grupoPage+1)*size)){
+      const r=el("tr"),nombre=el("td");nombre.append(el("div","vc-person",g.nombre));
+      if(g.servidores.size>1)nombre.append(el("span","vc-multi","Invitada por varios servidores"));
+      if(g.repetida)nombre.append(el("span","vc-tag","Revisar mismo servidor"));
+      if(g.contactos.size>1)nombre.append(el("span","vc-tag","Contactos distintos: verificar identidad"));
+      const quienes=el("ul","vc-group-list");
+      for(const v of g.servidores.values())quienes.append(el("li","",v.nombre+(v.n>1?" · "+num(v.n)+" solicitudes":"")));
+      add(r,nombre,el("td","vc-group-n",num(g.n)),el("td","vc-group-n",num(g.servidores.size)),add(el("td"),quienes));body.append(r);
+    }
+    if(!all.length){const r=el("tr"),t=el("td","","No hay nombres que coincidan.");t.colSpan=4;r.append(t);body.append(r);}
+    add(table,head,body);grupoWrap.replaceChildren(table);
+    grupoLabel.textContent="Página "+(grupoPage+1)+" de "+Math.max(1,Math.ceil(all.length/size));
+    grupoPrev.disabled=busy||grupoPage===0;grupoNext.disabled=busy||(grupoPage+1)*size>=all.length;
   }
   function renderTable(){
     if(!ready)return;
@@ -141,7 +211,7 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
     thead.append(tr);table.append(thead);const body=el("tbody");
     for(const r of all.slice(page*size,(page+1)*size)){
       const row=el("tr");add(row,el("td","",fmt(r.fecha)),el("td","",r.servidor));
-      const person=el("td");person.append(el("div","vc-person",r.invitado));if(r.repetida)person.append(el("span","vc-tag","Posible repetición"));row.append(person);
+      const person=el("td");person.append(el("div","vc-person",r.invitado));if(r.multi)person.append(el("span","vc-multi",num(r.grupoServidores)+" servidores · "+num(r.grupoN)+" solicitudes"));if(r.repetida)person.append(el("span","vc-tag","Revisar mismo servidor"));if(r.contactosDistintos)person.append(el("span","vc-tag","Verificar identidad"));row.append(person);
       if(contacto.checked)row.append(el("td","",r.contacto||"No proporcionado"));
       const cell=el("td");cell.append(el("span","vc-pill "+(entregadas.has(r.estado)?"done":r.estado==="anulada"?"off":""),EST[r.estado]));
       if(r.actualizado)cell.append(el("div","vc-muted",fmt(r.actualizado)));row.append(cell);
@@ -164,7 +234,7 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
             });
             if(live())await load("Seguimiento guardado.");
           }catch(e){if(live()){mensaje(e.message==="revision"?"Otro usuario cambió este registro. Actualizá antes de guardar.":"No se pudo guardar el seguimiento. Revisá tu conexión o permiso.",true);}}
-          finally{busy=false;if(live()){controls();renderTable();}}
+          finally{busy=false;if(live()){controls();renderTable();renderGrupos();}}
         };add(change,select,save);row.append(change);
       }
       body.append(row);
@@ -184,14 +254,18 @@ export async function renderVuelveACasa(panel,auth,db,puedeEditar){
           estado:s?.estado||"solicitada",revision:s?.revision||0,actualizado:fecha(s?.actualizadoEn)};
       });
       if(rows.some(r=>!r.servidor||!r.invitado||!r.fecha||!Object.hasOwn(EST,r.estado)))throw Error("Datos no válidos");
-      rows.sort((a,b)=>b.fecha-a.fecha||a.id.localeCompare(b.id));marcarDuplicadas(rows);ready=true;
+      rows.sort((a,b)=>b.fecha-a.fecha||a.id.localeCompare(b.id));grupos=marcarDuplicadas(rows);ready=true;
       mensaje((ok?ok+" ":"")+(rows.length?"Consulta Firestore: "+fmt(new Date())+". Verificá las ejecuciones de Forms para confirmar la sincronización completa.":"No hay solicitudes sincronizadas en Firestore. Verificá el puente de Google Forms antes de interpretar este resultado."));
       renderStats();
-    }catch(e){if(live()){ready=false;rows=[];kpis.replaceChildren();progress.replaceChildren();ranking.replaceChildren();tablewrap.replaceChildren();result.textContent="Datos no verificados.";mensaje("No se pudieron verificar los registros. Verificá permisos, sincronización y conexión.",true);}}
-    finally{busy=false;if(live()){controls();renderTable();}}
+    }catch(e){if(live()){ready=false;rows=[];grupos=[];grupoWrap.replaceChildren();grupoResult.textContent="Datos no verificados.";grupoLabel.textContent="";kpis.replaceChildren();progress.replaceChildren();ranking.replaceChildren();tablewrap.replaceChildren();result.textContent="Datos no verificados.";mensaje("No se pudieron verificar los registros. Verificá permisos, sincronización y conexión.",true);}}
+    finally{busy=false;if(live()){controls();renderTable();renderGrupos();}}
   }
   for(const e of [buscar,filtro,duplicados,contacto])e.addEventListener(e===buscar?"input":"change",()=>{page=0;renderTable()});
   prev.onclick=()=>{page--;renderTable()};next.onclick=()=>{page++;renderTable()};
+  buscarGrupo.addEventListener("input",()=>{grupoPage=0;renderGrupos();});
+  filtroGrupo.addEventListener("change",()=>{grupoPage=0;renderGrupos();});
+  grupoPrev.onclick=()=>{grupoPage--;renderGrupos();};grupoNext.onclick=()=>{grupoPage++;renderGrupos();};
+  exportarGrupo.onclick=()=>{if(ready&&live())downloadGrupos(gruposFiltrados());};
   refrescar.onclick=()=>load();
   exportar.onclick=()=>{if(ready&&live())downloadCsv(filtered());};
   copiar.onclick=async()=>{if(!ready||!live())return;try{await navigator.clipboard.writeText(resumen(rows));mensaje("Resumen sin datos personales copiado.");}catch{mensaje("No se pudo copiar. Usá Imprimir / PDF.",true);}};
